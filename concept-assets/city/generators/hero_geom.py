@@ -43,6 +43,16 @@ MIN_ASPECT = min(CULL_ASPECTS)
 FRAME_START, FRAME_END, FRAME_STEP = 1, 250, 5
 
 
+# How far the camera's aim runs ahead of its place: 1 is not at all. At 3.4 it looks up at the Lantern by 35% of the scroll.
+AIM_AHEAD = 3.4
+
+
+def aim_frame(frame, ahead=AIM_AHEAD):
+    """The frame of the Blender shot whose direction the camera takes at `frame`. The page scrolls from FRAME_END to FRAME_START."""
+    left = (frame - FRAME_START) / (FRAME_END - FRAME_START)              # of the scroll
+    return FRAME_START + (FRAME_END - FRAME_START) * left ** ahead
+
+
 def _dot(a, b):
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
@@ -366,10 +376,81 @@ def blend_matches(path, expected):
     return bool(path) and norm(path) == norm(expected)
 
 
+def material_clashes(entries, tol=1e-4):
+    """[(name, file_a, file_b)] for materials that share a name but not their values.
+    `entries`: (name, file, ((r, g, b), roughness, metallic)), one per material."""
+    first, out = {}, []
+    for name, file, (rgb, rough, metal) in entries:
+        vals = (*rgb, rough, metal)
+        file0, vals0 = first.setdefault(name, (file, vals))
+        if any(abs(a - b) > tol for a, b in zip(vals0, vals)):
+            out.append((name, file0, file))
+    return out
+
+
 def palette_name(rough, metal):
     """HERO_PAL_R<r>_M<m>: the palette material for a roughness/metallic pair, both in hundredths (0-100)."""
     q = lambda v: int(round(min(max(float(v), 0.0), 1.0) * 100))
     return f"HERO_PAL_R{q(rough)}_M{q(metal)}"
+
+
+# The far towers' colours, sRGB: (walls, the walls near the top, trim and ledges, roofs). A wall and its top are one family,
+# the contrast is left to trim and roof: a business district of glass, metal and stone. None is as pale as the Lantern.
+TOWER_COLORS = (
+    ("7FA3C4", "9DBBD4", "E2E8EC", "56697A"),   # blue glass
+    ("E0CDA6", "EADBBC", "F3ECDD", "A08A6C"),   # limestone
+    ("3F5F88", "567AA6", "C3CFDB", "2F4560"),   # dark blue glass
+    ("C98F6C", "D8A585", "EFDDCB", "8A5C44"),   # terracotta
+    ("DDE3E8", "E6EBEE", "F4F6F7", "8A969F"),   # near white
+    ("86B3A4", "A3C7BA", "E0EAE4", "4C7468"),   # green-grey glass
+    ("96836F", "AC9883", "DED2C3", "6E5B4B"),   # bronze
+    ("CFAE7C", "DCC197", "F0E6D2", "94764F"),   # sandstone
+    ("6C7682", "84909C", "D2D9DF", "55565A"),   # graphite
+    ("B4BEC6", "C6CED4", "ECEFF1", "66727C"),   # silver
+)
+QUIET = {4: 0.08, 5: 0.035}              # not within this angle of the Lantern: as pale as it is, or its own green
+
+
+def srgb_linear(h):
+    """Linear (r, g, b) of a hex colour."""
+    c = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
+
+
+def tower_colors(towers, reach=0.04):
+    """{name: number in TOWER_COLORS} for towers {name: (sideways angle from the avenue's axis, distance)}: from the axis
+    outwards, so that the ones in plain view share out all the colours, each takes the one used least so far and least
+    close beside it."""
+    first = (0, 1, 2, 3, 5, 7, 6, 9, 8, 4)                               # warm and cool by turns
+    out, done, total = {}, [], [0] * len(TOWER_COLORS)
+    for name, (a, dist) in sorted(towers.items(), key=lambda e: (abs(e[1][0]), e[1][1], e[0])):
+        cost = [n * 0.3 for n in total]
+        for a2, d2, k in done:
+            if abs(a - a2) < reach:
+                cost[k] += 3 * (1 - abs(a - a2) / reach) * (1 if abs(dist - d2) < 250 else 0.5)
+        for k, beside in QUIET.items():
+            cost[k] += 100 if abs(a) < beside else 0
+        k = min(range(len(cost)), key=lambda i: (cost[i], first.index(i)))
+        out[name] = k
+        total[k] += 1
+        done.append((a, dist, k))
+    return out
+
+
+def plant_kind(name):
+    """The plant a street plant's part or its old distance stand-in belongs to: KIT_Plant_col_leaf and
+    KIT_PlantD_column are both "col". None for other objects."""
+    for prefix in ("KIT_PlantD_", "KIT_Plant_"):
+        if name.startswith(prefix):
+            kind = name[len(prefix):].split("_")[0].split(".")[0]
+            return {"column": "col", "sapling": "sap"}.get(kind, kind)
+    return None
+
+
+def far_class(rough, metal):
+    """A coarser (roughness, metallic) for surfaces beyond the near band: metal, glass or matt. Their finer
+    differences don't show from there, and each class saves a draw call per tile."""
+    return (0.4, 0.8) if metal > 0.4 else (0.2, 0.0) if rough < 0.3 else (0.7, 0.0)
 
 
 def palette_class(name):

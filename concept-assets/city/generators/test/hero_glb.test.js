@@ -1,20 +1,19 @@
-// Budget and content tests for the post-processed hero glb (hero_glb.mjs output). The glb is git-ignored
+// Budget and content tests for the post-processed hero glbs, one per package (hero_glb.mjs output). They are git-ignored
 // until the look is approved, so every test skips when it is absent and CI without exports stays green.
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path");
 
 const STATIC = path.join(__dirname, "..", "..", "..", "..", "static", "city");
-const GLB = path.join(STATIC, "hero.glb"), PROPS = path.join(STATIC, "hero_props.json");
-const SKIP = fs.existsSync(GLB) ? false : `no ${path.relative(process.cwd(), GLB)}; run export_hero.py and hero_glb.mjs first`;
+const LIST = path.join(STATIC, "hero_packages.json"), PROPS = path.join(STATIC, "hero_props.json");
+const SKIP = fs.existsSync(LIST) ? false : `no ${path.relative(process.cwd(), LIST)}; run export_hero.py and hero_glb.mjs first`;
 
 // Budget (spec "Budget"; plan Global Constraints).
-const MAX_BYTES = 10 * 1024 * 1024, MAX_TRIS = 1.5e6, MAX_DRAWS = 300;
+const MAX_BYTES = 10 * 1024 * 1024, MAX_ALL = 14 * 1024 * 1024, MAX_OPENING = 1024 * 1024, MAX_TRIS = 1.5e6, MAX_DRAWS = 300;
 const FPS = 24, FRAMES = [1, 250];
-const LANTERN_PREFIXES = ["KIT_Temple_lantern", "NBHD_core_lantern"]; // = LANTERN_PREFIXES in export_hero.py
+const LANTERN_PREFIXES = ["KIT_Temple_lantern", "NBHD_core_lantern", "LANTERN_tower"]; // = LANTERN_PREFIXES in export_hero.py
 const NO_AO = ["HERO_tree_", "HERO_lamp_"];
 const INSTANCING = "EXT_mesh_gpu_instancing";
-// = LAMP_POLE_H, LAMP_HEAD_H in export_hero.py; WALK_CAMERA_CLEARANCE, WALK_CHEST_H likewise.
-const LAMP_POLE_H = 5.0, LAMP_HEAD_H = 0.6;
+// = WALK_CAMERA_CLEARANCE, WALK_CHEST_H in export_hero.py.
 const WALK_CAMERA_CLEARANCE = 8.0, WALK_CHEST_H = 1.3;
 // = SIT_DROP, IDLE_PATH_CLEARANCE, IDLE_SPACING, IDLE_MAX_SPOTS, IDLE_LEVEL, IDLE_BODY_REACH in export_hero.py.
 const SIT_DROP = [0.35, 0.6], IDLE_PATH_CLEARANCE = 1.2, IDLE_SPACING = 1.0, IDLE_MAX_SPOTS = 400, IDLE_LEVEL = 3.0;
@@ -39,18 +38,41 @@ function load() {
     const { MeshoptDecoder } = await import("meshoptimizer");
     await MeshoptDecoder.ready;
     const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ "meshopt.decoder": MeshoptDecoder });
-    const doc = await io.read(GLB);
+    const packages = JSON.parse(fs.readFileSync(LIST, "utf8")), docs = {};
+    for (const [name, [{ url }]] of Object.entries(packages))
+      if (name !== "people") docs[name] = await io.read(path.join(STATIC, path.basename(url)));
     const props = JSON.parse(fs.readFileSync(PROPS, "utf8"));
     const { stats } = await import("../hero_glb.mjs");
-    return { doc, root: doc.getRoot(), props, stats };
+    // The page puts the packages in one scene; most tests read them as one.
+    const roots = Object.values(docs).map((d) => d.getRoot()), all = (list) => () => roots.flatMap((r) => r[list]());
+    const root = Object.fromEntries(["listNodes", "listMeshes", "listMaterials", "listAnimations"].map((l) => [l, all(l)]));
+    const sums = Object.values(docs).map(stats);
+    const total = { triangles: 0, draws: 0 };
+    for (const s of sums) { total.triangles += s.triangles; total.draws += s.draws; }
+    return { docs, packages, root, props, total };
   })());
 }
 const meshNodes = (root) => root.listNodes().filter((n) => n.getMesh());
 const matNames = (n) => n.getMesh().listPrimitives().map((p) => p.getMaterial()?.getName() || "");
 
-test("glb + props within 10 MB", { skip: SKIP }, () => {
-  const bytes = fs.statSync(GLB).size + fs.statSync(PROPS).size;
-  assert.ok(bytes <= MAX_BYTES, `${bytes} bytes`);
+test("the city within 10 MB, everything within 14 MB, the opening within 1 MB; the list tells their true sizes", { skip: SKIP }, async () => {
+  const { packages } = await load();
+  assert.deepEqual(Object.keys(packages).sort(), ["avenue", "core", "people", "skyline", "traffic", "well"]);
+  const size = (names) => names.flatMap((n) => packages[n]).reduce((a, f) => a + f.bytes, 0);
+  for (const f of Object.values(packages).flat())
+    assert.equal(fs.statSync(path.join(STATIC, path.basename(f.url))).size, f.bytes, f.url);
+  const props = fs.statSync(PROPS).size, names = Object.keys(packages);
+  const city = size(names.filter((n) => n !== "people")) + props;
+  assert.ok(city <= MAX_BYTES, `city ${city} bytes`);
+  assert.ok(size(names) + props <= MAX_ALL, `${size(names) + props} bytes in all`);
+  assert.ok(size(["well"]) + props <= MAX_OPENING, `opening ${size(["well"]) + props} bytes`);
+});
+
+test("the opening package has the camera, the words, the garden and the paving round it", { skip: SKIP }, async () => {
+  const { docs } = await load();
+  const names = docs.well.getRoot().listNodes().map((n) => n.getName());
+  for (const n of ["HeroCamera", "Text", "WELL_garden_tiles", "WELL_garden_water", "HERO_well_0_0_HERO_PAL"])
+    assert.ok(names.includes(n), `${n} is not in ${names}`);
 });
 
 test("one HeroCamera and a Hero animation over frames 1-250", { skip: SKIP }, async () => {
@@ -100,10 +122,25 @@ test("no CANALS_ node uses a NIGHT_ material", { skip: SKIP }, async () => {
 });
 
 test("triangles within 1.5 M and draw calls within 300", { skip: SKIP }, async () => {
-  const { doc, stats } = await load();
-  const { triangles, draws } = stats(doc); // the same figures hero_glb.mjs prints
+  const { triangles, draws } = (await load()).total; // the same figures hero_glb.mjs prints
   assert.ok(triangles <= MAX_TRIS, `${triangles} triangles`);
   assert.ok(draws <= MAX_DRAWS, `${draws} draw calls`);
+});
+
+// The page adds about 55 draw calls and 620k triangles (people, shadows, drones, water) to these.
+test("the trim holds: one palette mesh a tile, its finish in _RM, and room left in the budget", { skip: SKIP }, async () => {
+  const { root, total } = await load();
+  const names = meshNodes(root).map((n) => n.getName());
+  assert.deepEqual(names.filter((n) => /_HERO_PAL_R\d+_M\d+$/.test(n)), [], "tiles still split by finish");
+  const palette = meshNodes(root).filter((n) => n.getName().endsWith("_HERO_PAL"));
+  assert.ok(palette.length > 5, `${palette.length} palette meshes`);
+  for (const n of palette) {
+    const [prim, ...more] = n.getMesh().listPrimitives();
+    assert.ok(!more.length && prim.getMaterial().getName() === "HERO_PAL" && prim.getAttribute("_RM"), n.getName());
+  }
+  const { triangles, draws } = total;
+  assert.ok(triangles <= 6e5, `${triangles} triangles`);
+  assert.ok(draws <= 215, `${draws} draw calls`);
 });
 
 test("every primitive bar trees and lamps has COLOR_0", { skip: SKIP }, async () => {
@@ -136,20 +173,24 @@ function yRange(prim) {
   return [lo, hi];
 }
 
-test("lamp heads (NIGHT_Lamp) sit on top of the pole, every vertex at y >= LAMP_POLE_H", { skip: SKIP }, async () => {
+// Full height (m) of each lamp mesh, cap included, and where its lowest lantern hangs (export_hero.py lamp_mesh).
+const LAMPS = { HERO_Lamp: { top: 6.0, light: 5.0 }, HERO_Lamp_avenue: { top: 7.55, light: 5.35 } };
+
+test("only the lamps' lanterns glow (NIGHT_Lamp): well above the street, under caps, on a pole from the ground", { skip: SKIP }, async () => {
   const { root } = await load();
   const lamps = root.listMeshes().filter((m) => m.listPrimitives().some((p) => p.getMaterial()?.getName() === "NIGHT_Lamp"));
   assert.ok(lamps.length > 0, "no lamp mesh");
   for (const mesh of lamps) {
+    const want = LAMPS[mesh.getName()];
+    assert.ok(want, `unknown lamp ${mesh.getName()}`);
     const prims = mesh.listPrimitives();
     const head = yRange(prims.find((p) => p.getMaterial()?.getName() === "NIGHT_Lamp"));
-    const all = prims.map(yRange);
-    const lo = Math.min(...all.map((r) => r[0])), hi = Math.max(...all.map((r) => r[1]));
+    const pole = yRange(prims.find((p) => p.getMaterial()?.getName() === "HERO_LampPole"));
+    const lo = Math.min(head[0], pole[0]), hi = Math.max(head[1], pole[1]);
     // Local units may be quantized: measure in metres from the lamp's full height.
-    const m = (y) => ((y - lo) / (hi - lo)) * (LAMP_POLE_H + LAMP_HEAD_H);
-    assert.ok(m(head[0]) >= LAMP_POLE_H - 1e-2, `${mesh.getName()}: head starts at ${m(head[0]).toFixed(3)} m`);
-    const pole = prims.find((p) => p.getMaterial()?.getName() === "HERO_LampPole");
-    if (pole) assert.ok(m(yRange(pole)[1]) <= LAMP_POLE_H + 1e-2, `${mesh.getName()}: pole reaches ${m(yRange(pole)[1]).toFixed(3)} m`);
+    const m = (y) => ((y - lo) / (hi - lo)) * want.top;
+    assert.ok(Math.abs(m(head[0]) - want.light) < 0.15, `${mesh.getName()}: light starts at ${m(head[0]).toFixed(3)} m`);
+    assert.ok(m(pole[0]) < 1e-2 && m(pole[1]) > m(head[1]), `${mesh.getName()}: pole ${pole.map((y) => m(y).toFixed(2))}, head to ${m(head[1]).toFixed(2)} m`);
   }
 });
 
@@ -222,21 +263,19 @@ test("idle_spots keep clear of the camera, the walk paths and each other, at str
   }
 });
 
-test("most lean spots face their nearest walk path (headings not flipped)", { skip: SKIP }, async () => {
-  // Heading h faces (sin h, 0, cos h). Leaners stand at the avenue's facades and the walkway railings with
-  // their backs to them; the pavement and its walk paths lie in front of most of them.
+test("lean spots face the right way (headings not flipped)", { skip: SKIP }, async () => {
+  // Heading h faces (sin h, 0, cos h). Whoever leans on the well's outer railing has the well (x = 0) in front of
+  // them; along the avenue most have the pavement and its walk paths in front, their backs to a facade or a stall.
   const { props } = await load();
   const leans = props.idle_spots.filter((s) => s.pose === "lean");
-  let ahead = 0;
-  for (const s of leans) {
-    const [x, , z] = s.pos, fx = Math.sin(s.heading), fz = Math.cos(s.heading);
-    const near = props.walk_paths.flat().reduce((best, p) => {
-      const d = Math.hypot(p[0] - x, p[2] - z);
-      return d < best.d ? { d, p } : best;
-    }, { d: Infinity, p: null }).p;
-    if ((near[0] - x) * fx + (near[2] - z) * fz > 0) ahead++;
-  }
-  assert.ok(ahead >= leans.length * 0.6, `${ahead} of ${leans.length} leaners face their nearest walk path`);
+  const well = leans.filter((s) => s.area === "well"), avenue = leans.filter((s) => s.area !== "well");
+  assert.ok(well.length && avenue.length, `${well.length} at the well, ${avenue.length} on the avenue`);
+  for (const { pos: [x, , z], heading } of well) assert.ok(-x * Math.sin(heading) > 0, `back to the well at ${x}, ${z}`);
+  const ahead = avenue.filter(({ pos: [x, , z], heading }) => {
+    const [nx, , nz] = props.walk_paths.flat().reduce((a, p) => (Math.hypot(p[0] - x, p[2] - z) < Math.hypot(a[0] - x, a[2] - z) ? p : a));
+    return (nx - x) * Math.sin(heading) + (nz - z) * Math.cos(heading) > 0;
+  }).length;
+  assert.ok(ahead >= avenue.length * 0.8, `${ahead} of ${avenue.length} on the avenue face their nearest walk path`);
 });
 
 // Horizontal (x, z) distance from (x, z) to a glTF polyline.
@@ -302,11 +341,19 @@ test("no lamp post and no idle spot on a robot route", { skip: SKIP }, async () 
       assert.ok(lineDist(s.pos[0], s.pos[2], r.points) >= ROUTE_IDLE_CLEAR - 0.01, `idle spot ${k} is on ${r.name}`);
 });
 
-test("talk_spots: at least 12 circles, clear of the camera, paths, routes, idle spots and each other", { skip: SKIP }, async () => {
+test("the tide garden's seats: people can sit there, on dry stone or timber", { skip: SKIP }, async () => {
+  const { props } = await load();
+  const seats = props.idle_spots.filter((s) => s.pose === "sit" && s.area === "well");
+  assert.ok(seats.length >= 8, `${seats.length} seats`);
+  for (const { pos } of seats) assert.ok(Math.hypot(pos[0], pos[2] - 1210) > 7.6, `a seat faces the water at ${pos}`);
+});
+
+// The page seats CONVO_GROUPS (4) groups; twice that leaves it a choice. It was 12 before the tide garden's benches took the well's sides.
+test("talk_spots: at least 8 circles, clear of the camera, paths, routes, idle spots and each other", { skip: SKIP }, async () => {
   const { props } = await load();
   const cams = await cameraPath();
   const spots = props.talk_spots;
-  assert.ok(Array.isArray(spots) && spots.length >= 12, `${spots?.length} talk spots`);
+  assert.ok(Array.isArray(spots) && spots.length >= 8, `${spots?.length} talk spots`);
   for (const [k, s] of spots.entries()) {
     const [x, y, z] = s.pos, r = s.radius;
     assert.ok(TALK_RADII.includes(r), `talk ${k}: radius ${r}`);
