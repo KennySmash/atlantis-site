@@ -171,6 +171,8 @@ SKYWALK_BOX = ("SKYWALKS", (17.5, -1225.5), (22.0, -894.7))                    #
 TRAM = "AVENUE_tram"                     # kept apart as HERO_tram_* nodes: the page drives it
 FAR_WALL = "MAT_BK_FarWall"              # the far shells' walls (far_atlas.py), exported as NIGHT_FARBLOCKS with its two pictures
 NIGHT_FARBLOCKS = "NIGHT_FarBlocks"
+TREES_OUT = (("KIT_Plant_fruit", 14.0, -1197.9),)   # left out (species, x, y of the middle): this one hid the near house on the right
+TREE_OUT_NEAR = 1.5                      # m
 TREE_CARD_DIST = 100.0                   # m from the camera: further trees are flat cards, all in one mesh
 TREE_CARDS = "HERO_TreeCards"
 CARD_NORMAL = (0.0, -0.5, 0.87)          # cards are lit like a crown seen from the street, not like a wall
@@ -550,7 +552,7 @@ def far_shells(insts):
 
 def collect(dg, view_layer):
     hidden = hidden_objects(view_layer)
-    geos, out = {}, []
+    geos, out, left_out = {}, [], set()
     for inst in dg.object_instances:
         obj = inst.object
         if obj.type != "MESH" or not len(obj.data.polygons):
@@ -580,7 +582,11 @@ def collect(dg, view_layer):
                       "well_ring" if name in WELL_RING_LIGHTS else None)
         wc = g.corners @ it.M[:3, :3].T + it.M[:3, 3]
         it.lo, it.hi = wc.min(0), wc.max(0)
-        out.append(it)
+        gone = [t for t in TREES_OUT if it.tree and it.species.startswith(t[0]) and math.hypot(*((it.lo + it.hi)[:2] / 2 - t[1:])) < TREE_OUT_NEAR]
+        left_out.update(gone)
+        if not gone: out.append(it)
+    if left_out != set(TREES_OUT):
+        raise RuntimeError(f"export_hero: no tree at {sorted(set(TREES_OUT) - left_out)} (TREES_OUT)")
     return out
 
 

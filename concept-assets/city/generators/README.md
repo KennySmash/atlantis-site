@@ -157,6 +157,7 @@ and `test/test_building_kit.py` the kit and the 13 designs (run both in Blender,
   change the building's outline, change the shell too.
 - **`vegetation.py`** models the street plants (trunk, leaf and flower or fruit meshes). Trees more than `TREE_CARD_DIST`
   (100 m) away become flat cards with a picture of their species, all in one mesh (`HERO_TreeCards`).
+  `TREES_OUT` in `export_hero.py` leaves single trees out of the page without touching the scene file.
 - **Lettering**: "Welcome to Atlantis" is set in Cinzel Decorative (`../fonts/`, SIL Open Font License, converted from the
   site's `@fontsource/cinzel-decorative`), as wide as before because the page fits the camera to its width. Its marble and
   gold are drawn by the page (`src/lib/city/lettering.ts`).
