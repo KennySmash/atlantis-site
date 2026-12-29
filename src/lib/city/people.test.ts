@@ -2,27 +2,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
+	BOT_ROOM,
 	CONVO_SIZE,
+	GIVE_WAY_FAR,
+	GIVE_WAY_M,
 	IDLE_GAP,
 	LEAN_FWD_TOLERANCE,
 	SIT_DROP_TOLERANCE,
-	castFromScene,
-	castWeights,
-	convoTalkers,
-	createCharacterPeople,
+	convoShare,
 	createPeople,
+	giveWay,
 	idlerPose,
+	makeRoom,
 	mulberry32,
-	parsePeopleMeta,
+	pathPlace,
 	pickBotSlots,
 	planConvos,
 	planIdlers,
 	planWalkers,
-	walkInfluences,
-	walkKey,
 	walkerPose,
-	weightedPick,
-	type PeopleMeta
+	weightedPick
 } from './people.ts';
 import type { IdleSpot, TalkSpot, Vec3 } from './props.ts';
 
@@ -123,39 +122,6 @@ test('createPeople builds one instanced mesh that update() moves the same way ev
 	two.dispose();
 });
 
-test('walkKey steps through the keys once per cycle and wraps', () => {
-	const K = 6;
-	const cycle = 1.2;
-	assert.equal(walkKey(0, cycle, K), 0);
-	assert.equal(walkKey(0.199, cycle, K), 0);
-	assert.equal(walkKey(0.2, cycle, K), 1);
-	assert.equal(walkKey(1.19, cycle, K), 5);
-	assert.equal(walkKey(1.2, cycle, K), 0); // wraps
-	assert.equal(walkKey(1.2 * 7 + 0.5, cycle, K), 2);
-	assert.equal(walkKey(-0.1, cycle, K), 5); // negative distances wrap too
-	// Every key appears, in order, over one cycle.
-	const seen = Array.from({ length: 60 }, (_, k) => walkKey((k * cycle) / 60, cycle, K));
-	assert.deepEqual([...new Set(seen)], [0, 1, 2, 3, 4, 5]);
-	for (let d = -5; d < 5; d += 0.01) {
-		const key = walkKey(d, cycle, K);
-		assert.ok(Number.isInteger(key) && key >= 0 && key < K, `key ${key} at ${d}`);
-	}
-});
-
-test('walkInfluences is one key at exactly 1, every other 0 (no blending)', () => {
-	for (let key = 0; key < 6; key++) {
-		const w = walkInfluences(key, 6);
-		assert.equal(w.length, 6);
-		assert.equal(w[key], 1);
-		assert.equal(w.filter((v) => v === 1).length, 1);
-		assert.equal(w.filter((v) => v === 0).length, 5);
-	}
-	// Reuses `out`.
-	const out = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
-	assert.equal(walkInfluences(2, 6, out), out);
-	assert.deepEqual(out, [0, 0, 1, 0, 0, 0]);
-});
-
 test('weightedPick follows the cumulative weights', () => {
 	assert.equal(weightedPick(undefined, 0.7), 0);
 	assert.equal(weightedPick([1, 1], 0.49), 0);
@@ -165,128 +131,6 @@ test('weightedPick follows the cumulative weights', () => {
 	assert.equal(weightedPick([1, 1, 1], 0.9999999), 2);
 });
 
-/** A 2 m tall box with K morph targets (target k lifts it k cm), named PEOPLE_<name>. */
-function fakeGlb(names: string[], keys: number, material: THREE.Material): THREE.Group {
-	const root = new THREE.Group();
-	names.forEach((name, n) => {
-		const geometry = new THREE.BoxGeometry(0.5, 2, 0.3).translate(0, 1, 0);
-		const count = geometry.getAttribute('position').count;
-		geometry.morphAttributes.position = Array.from({ length: keys }, (_, k) => {
-			const a = new Float32Array(count * 3);
-			for (let v = 0; v < count; v++) a[v * 3 + 1] = k / 100;
-			return new THREE.BufferAttribute(a, 3);
-		});
-		geometry.morphTargetsRelative = true;
-		const mesh = new THREE.Mesh(geometry, material);
-		mesh.name = `PEOPLE_${name}`;
-		mesh.position.set(n, 0, 0);
-		root.add(mesh);
-	});
-	return root;
-}
-
-const META: PeopleMeta = {
-	version: 1,
-	keys: 6,
-	cycle_m: 1.3,
-	variants: [
-		{ name: 'A', height: 2, kind: null, cycle_m: 1.4 },
-		{ name: 'B', height: 2, kind: 'Police' },
-		{ name: 'C', height: 2, kind: null }
-	]
-};
-
-test('parsePeopleMeta rejects a wrong file', () => {
-	assert.equal(parsePeopleMeta(META), META);
-	assert.throws(() => parsePeopleMeta({ ...META, keys: 0 }));
-	assert.throws(() => parsePeopleMeta({ ...META, variants: [] }));
-	assert.throws(() => parsePeopleMeta(null));
-});
-
-test('castFromScene finds every variant with its node transform and cycle', () => {
-	const material = new THREE.MeshStandardMaterial();
-	const cast = castFromScene(fakeGlb(['A', 'B', 'C'], 6, material), META);
-	assert.deepEqual(
-		cast.members.map((m) => [m.name, m.cycleM, m.uniform, m.matrix.elements[12]]),
-		[
-			['A', 1.4, false, 0],
-			['B', 1.3, true, 1],
-			['C', 1.3, false, 2]
-		]
-	);
-	assert.equal(cast.material, material);
-	assert.throws(() => castFromScene(fakeGlb(['A', 'B'], 6, material), META), /PEOPLE_C/);
-	assert.throws(() => castFromScene(fakeGlb(['A', 'B', 'C'], 4, material), META), /4 morph/);
-});
-
-test('createCharacterPeople: one instanced mesh per variant, seeded, one key at 1 per walker', () => {
-	const make = () =>
-		createCharacterPeople(
-			[SQUARE, LINE],
-			OPTS,
-			castFromScene(fakeGlb(['A', 'B', 'C'], 6, new THREE.MeshStandardMaterial()), META)
-		);
-	const one = make();
-	const two = make();
-	// Every walker is drawn once, by a mesh of its own variant.
-	assert.equal(
-		one.meshes.reduce((n, m) => n + m.count, 0),
-		80
-	);
-	assert.ok(one.meshes.length >= 2 && one.meshes.length <= 3, `${one.meshes.length} meshes`);
-	assert.deepEqual(
-		one.meshes.map((m) => [m.name, m.count]),
-		two.meshes.map((m) => [m.name, m.count])
-	);
-	// Uniforms are picked at half a civilian's weight.
-	const count = (name: string) => one.meshes.find((m) => m.name === `People_${name}`)?.count ?? 0;
-	assert.ok(count('B') < count('A') && count('B') < count('C'), `B ${count('B')}`);
-
-	one.update(12.5);
-	two.update(12.5);
-	one.meshes.forEach((mesh, n) => {
-		assert.deepEqual([...mesh.instanceMatrix.array], [...two.meshes[n].instanceMatrix.array]);
-		const K = 7; // base influence + 6 keys per instance row
-		const data = mesh.morphTexture!.image.data as Float32Array;
-		for (let k = 0; k < mesh.count; k++) {
-			const row = [...data.slice(k * K + 1, k * K + K)];
-			assert.equal(row.filter((v) => v === 1).length, 1, `instance ${k}: ${row}`);
-			assert.equal(row.filter((v) => v === 0).length, 5, `instance ${k}: ${row}`);
-		}
-	});
-
-	// The key changes as the walkers walk, and the texture is flagged only then.
-	const mesh = one.meshes[0];
-	const before = [...(mesh.morphTexture!.image.data as Float32Array)];
-	const version = mesh.morphTexture!.version;
-	one.update(12.5);
-	assert.equal(mesh.morphTexture!.version, version, 'no change, no upload');
-	one.update(12.8);
-	assert.notDeepEqual([...(mesh.morphTexture!.image.data as Float32Array)], before);
-	assert.ok(mesh.morphTexture!.version > version);
-
-	// The node's transform is applied under the walker's: variant A's node sits at the origin,
-	// so an A instance stands on its path's height (the square, y = 0, or the line, y = 2).
-	const a = one.meshes.find((m) => m.name === 'People_A')!;
-	const m = new THREE.Matrix4();
-	a.getMatrixAt(0, m);
-	assert.ok([0, 2].includes(Math.round(m.elements[13] * 1e6) / 1e6), `y ${m.elements[13]}`);
-	one.dispose();
-	two.dispose();
-});
-
-/** Version 2 meta: sit and lean targets after the 6 walk keys, with each variant's pose measures. */
-const META2: PeopleMeta = {
-	...META,
-	version: 2,
-	poses: { sit: 6, lean: 7 },
-	variants: META.variants.map((v, n) => ({
-		...v,
-		sit_seat_h: 0.45 - n * 0.02,
-		sit_edge: 0.3,
-		lean_back: 0.2
-	}))
-};
 const BODY = { seatH: 0.45, sitEdge: 0.3, leanBack: 0.2 };
 const FWD_BODY = { ...BODY, fwdFront: 0.25, fwdTop: 1.1 };
 
@@ -299,24 +143,6 @@ function spots(n: number): IdleSpot[] {
 	}
 	return out;
 }
-
-test('parsePeopleMeta checks the poses and their measures', () => {
-	assert.equal(parsePeopleMeta(META2), META2);
-	assert.throws(() => parsePeopleMeta({ ...META2, poses: { sit: 2, lean: 7 } }));
-	assert.throws(() =>
-		parsePeopleMeta({ ...META2, variants: META2.variants.map(({ lean_back: _, ...v }) => v) })
-	);
-});
-
-test('castFromScene with poses wants keys + 2 targets and reads the measures', () => {
-	const material = new THREE.MeshStandardMaterial();
-	const cast = castFromScene(fakeGlb(['A', 'B', 'C'], 8, material), META2);
-	assert.equal(cast.keys, 6);
-	assert.equal(cast.targets, 8);
-	assert.deepEqual(cast.poses, { sit: 6, lean: 7 });
-	assert.deepEqual(cast.members[1].body, { seatH: 0.43, sitEdge: 0.3, leanBack: 0.2 });
-	assert.throws(() => castFromScene(fakeGlb(['A', 'B', 'C'], 6, material), META2), /6 morph/);
-});
 
 test('idlerPose: a sitter backs off the ledge edge, its seat on it; a leaner steps out from the wall', () => {
 	// Facing +X (heading π/2), ledge top at y = 1.
@@ -448,164 +274,6 @@ test('planConvos: seeded groups of CONVO_SIZE people in a loose circle facing it
 	assert.deepEqual(planConvos([], 4), []);
 });
 
-test('convoTalkers: stepped, seeded, at most two talking at once, everyone gets a turn', () => {
-	const [c] = planConvos(TALK, 4, [1, 1, 1, 1, 1, 1]).filter((g) => g.members.length >= 3);
-	assert.ok(c, 'a group of three or more');
-	const spoke = new Set<number>();
-	let changes = 0;
-	let last = '';
-	for (let t = 0; t < 600; t += 0.1) {
-		const talk = convoTalkers(c, t);
-		assert.equal(talk.length, c.members.length);
-		assert.ok(talk.filter(Boolean).length <= 2, `t ${t}: ${talk}`);
-		talk.forEach((on, k) => on && spoke.add(k));
-		const key = talk.join();
-		if (key !== last) changes++;
-		last = key;
-	}
-	assert.equal(spoke.size, c.members.length, 'everyone talks some time');
-	// Changes now and then, not every frame.
-	assert.ok(changes > 50 && changes < 3000, `${changes} changes`);
-	assert.deepEqual(convoTalkers(c, 123.4), convoTalkers(c, 123.4));
-	assert.ok(convoTalkers(c, 0).some(Boolean), 'someone is talking from the start');
-});
-
-test('createCharacterPeople places idle people in the walkers meshes, posed once and held still', () => {
-	const opts = { ...OPTS, idle: { sit: 8, lean: 12 }, idleSpots: spots(40) };
-	const make = () =>
-		createCharacterPeople(
-			[SQUARE, LINE],
-			opts,
-			castFromScene(fakeGlb(['A', 'B', 'C'], 8, new THREE.MeshStandardMaterial()), META2)
-		);
-	const one = make();
-	assert.ok(one.meshes.length <= 3, 'no extra meshes');
-	assert.equal(
-		one.meshes.reduce((n, m) => n + m.count, 0),
-		80 + 20
-	);
-	const K = 9; // base influence + 8 targets per instance row
-	const rows = () => one.meshes.map((mesh) => [...(mesh.morphTexture!.image.data as Float32Array)]);
-	const poseKeys = { sit: 0, lean: 0, walk: 0 };
-	for (const mesh of one.meshes) {
-		const data = mesh.morphTexture!.image.data as Float32Array;
-		for (let k = 0; k < mesh.count; k++) {
-			const row = [...data.slice(k * K + 1, k * K + K)];
-			assert.equal(row.filter((v) => v === 1).length, 1, `instance ${k}: ${row}`);
-			assert.equal(row.filter((v) => v === 0).length, 7, `instance ${k}: ${row}`);
-			const key = row.indexOf(1);
-			if (key === 6) poseKeys.sit++;
-			else if (key === 7) poseKeys.lean++;
-			else poseKeys.walk++;
-		}
-	}
-	assert.deepEqual(poseKeys, { sit: 8, lean: 12, walk: 80 });
-
-	// An idle instance (after a mesh's walkers) keeps its matrix and key through update().
-	const idleOf = (mesh: THREE.InstancedMesh) => {
-		const m = new THREE.Matrix4();
-		mesh.getMatrixAt(mesh.count - 1, m);
-		return [...m.elements];
-	};
-	const before = one.meshes.map(idleOf);
-	const morphBefore = rows();
-	one.update(7.3);
-	assert.deepEqual(one.meshes.map(idleOf), before);
-	one.meshes.forEach((mesh, n) => {
-		const data = mesh.morphTexture!.image.data as Float32Array;
-		const last = (mesh.count - 1) * K;
-		assert.deepEqual([...data.slice(last, last + K)], morphBefore[n].slice(last, last + K));
-	});
-	one.dispose();
-
-	// Old meta (no poses) or no spots: walkers only.
-	const old = createCharacterPeople(
-		[SQUARE, LINE],
-		opts,
-		castFromScene(fakeGlb(['A', 'B', 'C'], 6, new THREE.MeshStandardMaterial()), META)
-	);
-	assert.equal(
-		old.meshes.reduce((n, m) => n + m.count, 0),
-		80
-	);
-	old.dispose();
-});
-
-/** Version 3 meta: lean_fwd, stand and talk after sit and lean, with the forward lean measures. */
-const META3: PeopleMeta = {
-	...META2,
-	version: 3,
-	poses: { sit: 6, lean: 7, lean_fwd: 8, stand: 9, talk: 10 },
-	variants: META2.variants.map((v) => ({ ...v, lean_fwd_front: 0.25, lean_fwd_top: 1.1 }))
-};
-
-test('parsePeopleMeta and castFromScene read the version 3 poses and forward lean measures', () => {
-	assert.equal(parsePeopleMeta(META3), META3);
-	assert.throws(() =>
-		parsePeopleMeta({ ...META3, variants: META3.variants.map(({ lean_fwd_top: _, ...v }) => v) })
-	);
-	assert.throws(() => parsePeopleMeta({ ...META3, poses: { ...META3.poses!, talk: 3 } }));
-	const cast = castFromScene(fakeGlb(['A', 'B', 'C'], 11, new THREE.MeshStandardMaterial()), META3);
-	assert.equal(cast.targets, 11);
-	assert.deepEqual(cast.members[0].body, { ...FWD_BODY, seatH: 0.45 });
-	cast.members.forEach((m) => m.geometry.dispose());
-});
-
-test('createCharacterPeople: conversations in the walkers meshes, stepping between stand and talk', () => {
-	const rails = spots(40).map((s) => (s.pose === 'lean' ? { ...s, top: 1.1 } : s));
-	const opts = { ...OPTS, idle: { sit: 4, lean: 4 }, idleSpots: rails, convos: 3, talkSpots: TALK };
-	const one = createCharacterPeople(
-		[SQUARE, LINE],
-		opts,
-		castFromScene(fakeGlb(['A', 'B', 'C'], 11, new THREE.MeshStandardMaterial()), META3)
-	);
-	assert.ok(one.meshes.length <= 3, 'no extra meshes');
-	const K = 12; // base influence + 11 targets per instance row
-	const keys = () => {
-		const n: Record<number, number> = {};
-		for (const mesh of one.meshes) {
-			const data = mesh.morphTexture!.image.data as Float32Array;
-			for (let k = 0; k < mesh.count; k++) {
-				const row = [...data.slice(k * K + 1, k * K + K)];
-				assert.equal(row.filter((v) => v === 1).length, 1, `instance ${k}: ${row}`);
-				const key = row.indexOf(1);
-				if (key >= 6) n[key] = (n[key] ?? 0) + 1;
-			}
-		}
-		return n;
-	};
-	const total = one.meshes.reduce((n, m) => n + m.count, 0);
-	const talkers = total - 80 - 8;
-	// Three groups of 2..5, each with 1-2 talking at the start; 4 sit, 2 lean back, 2 forward.
-	assert.ok(talkers >= 6 && talkers <= 15, `${talkers} in conversations`);
-	const start = keys();
-	assert.deepEqual([start[6], start[7], start[8]], [4, 2, 2]);
-	assert.equal((start[9] ?? 0) + (start[10] ?? 0), talkers);
-	assert.ok(start[10] >= 3 && start[10] <= 6, `${start[10]} talking`);
-	// The talkers change over time (one key at 1 each still); the seated and leaning stay put.
-	const snap = () =>
-		one.meshes
-			.flatMap((m) => {
-				const data = m.morphTexture!.image.data as Float32Array;
-				return Array.from({ length: m.count }, (_, k) =>
-					data.slice(k * K + 1, k * K + K).indexOf(1)
-				);
-			})
-			.filter((key) => key >= 9)
-			.join();
-	const before = snap();
-	let changed = false;
-	for (let t = 0.5; t < 30 && !changed; t += 0.5) {
-		one.update(t);
-		const now = keys();
-		assert.deepEqual([now[6], now[7], now[8]], [4, 2, 2]);
-		assert.equal((now[9] ?? 0) + (now[10] ?? 0), talkers);
-		changed = snap() !== before;
-	}
-	assert.ok(changed, 'someone switched between stand and talk');
-	one.dispose();
-});
-
 test('pickBotSlots: seeded, one slot per group, groups of three or more first', () => {
 	const convos = planConvos(TALK, 4, [1, 1, 1, 1, 1, 1]);
 	const a = pickBotSlots(convos, 2);
@@ -646,22 +314,64 @@ test('pickBotSlots: the roomiest place in its group (its nearest neighbour furth
 	}
 });
 
-test('createCharacterPeople: botSlots hands conversation places to the minibots, the rest stay', () => {
-	const opts = { ...OPTS, convos: 3, talkSpots: TALK };
-	const cast = () =>
-		castFromScene(fakeGlb(['A', 'B', 'C'], 11, new THREE.MeshStandardMaterial()), META3);
-	const all = createCharacterPeople([SQUARE, LINE], opts, cast());
-	const some = createCharacterPeople([SQUARE, LINE], { ...opts, botSlots: 2 }, cast());
-	const count = (p: typeof all) => p.meshes.reduce((n, m) => n + m.count, 0);
-	assert.equal(count(some), count(all) - 2);
-	assert.deepEqual(all.slots, []);
-	assert.equal(some.slots!.length, 2);
-	const convos = planConvos(TALK, 3, castWeights(cast()));
-	pickBotSlots(convos, 2).forEach((s, k) => {
-		const m = convos[s.convo].members[s.member];
-		assert.deepEqual(some.slots![k].position, m.position);
-		assert.equal(some.slots![k].heading, m.heading);
-	});
-	all.dispose();
-	some.dispose();
+test('convoShare: at most two talk at once, everyone gets a turn, and turns fade into each other', () => {
+	const [c] = planConvos(TALK, 4, [1, 1, 1, 1, 1, 1]).filter((g) => g.members.length >= 3);
+	assert.ok(c, 'a group of three or more');
+	const most = c.members.map(() => 0);
+	let last = c.members.map((_, k) => convoShare(c, k, 0));
+	for (let t = 0; t < c.period * 1.5; t += 0.05) {
+		const now = c.members.map((_, k) => convoShare(c, k, t));
+		assert.ok(now.reduce((a, b) => a + b) <= 2 + 1e-9, `t ${t}: ${now}`);
+		now.forEach((v, k) => {
+			assert.ok(Math.abs(v - last[k]) < 0.2, `t ${t}: member ${k} jumps`);
+			most[k] = Math.max(most[k], v);
+		});
+		last = now;
+	}
+	assert.ok(
+		most.every((v) => v === 1),
+		`${most}`
+	);
+});
+
+test('makeRoom: the minibot in a group gets its room, inside the spot, and everyone still faces the middle', () => {
+	for (const c of planConvos(TALK, 6, [1, 1, 1, 1, 1, 1])) {
+		const facing = c.members.map((m) => m.heading);
+		makeRoom(c, 0);
+		const [bot, ...others] = c.members.map((m) => m.position);
+		for (const p of others)
+			assert.ok(Math.hypot(p[0] - bot[0], p[2] - bot[2]) >= BOT_ROOM - 1e-9, `${c.members.length}`);
+		for (const { position: p } of c.members)
+			assert.ok(
+				Math.hypot(p[0] - c.spot.pos[0], p[2] - c.spot.pos[2]) <= c.spot.radius - 0.35 + 1e-9
+			);
+		assert.deepEqual(
+			c.members.map((m) => m.heading),
+			facing
+		);
+	}
+});
+
+test('pathPlace: ping-pong on an open path (back on the way back), wrapping on a loop', () => {
+	assert.deepEqual(pathPlace(LINE, 30), { along: 30, back: false });
+	assert.deepEqual(pathPlace(LINE, 130), { along: 70, back: true });
+	assert.deepEqual(pathPlace(LINE, -30), { along: 30, back: true });
+	assert.deepEqual(pathPlace(SQUARE, 45), { along: 5, back: false });
+});
+
+test('giveWay: a walker passes a minibot with room to spare, and eases there and back', () => {
+	for (const edge of [0.6, -0.6])
+		for (let side = -0.6; side <= 0.6; side += 0.1) {
+			const bot = [{ path: 0, along: 50, side: edge }];
+			assert.equal(giveWay(side, 50 - GIVE_WAY_FAR, bot), side);
+			assert.ok(Math.abs(giveWay(side, 50, bot) - edge) >= GIVE_WAY_M - 1e-9);
+			let last = side;
+			for (let along = 45; along < 55; along += 0.05) {
+				const now = giveWay(side, along, bot);
+				assert.ok(Math.abs(now - last) < 0.035, `${last} -> ${now}`);
+				// Never further out than the others walk anyway.
+				assert.ok(Math.abs(now) <= 0.6 + 1e-9);
+				last = now;
+			}
+		}
 });

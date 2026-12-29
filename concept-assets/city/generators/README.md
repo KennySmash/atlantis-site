@@ -1,6 +1,6 @@
 # City generators
 
-Greybox generators for `../Atlantian_plaza_blockout-v06.blend`, the current file to open (v01–v05 are earlier versions; v06 is v05 with the avenue vernacular buildings and mid towers, and the objects the hero camera never sees culled into `_culled`): a Cambridge-scale (≈6 km across) ring
+Greybox generators for `../Atlantian_plaza_blockout-v12.blend`, the current file to open (v01–v06 beside it are earlier versions, v07–v11 were steps between and are not in the repo; v12 is v11 with new tops on six far towers, see "The tower tops"; v11 is v10 with the tide garden round the well, see "The tide garden"; v10 is v09 with the new Lantern and the skyline opened to it, see "The Lantern's building and the skyline"; v09 is v08 with the mid-range towers, power flowers and neighbour blocks redone, see "Avenue, far blocks and plants"; v08 is v07 with the avenue's second row, street furniture, plants and lettering redone, see "Avenue, far blocks and plants"; v07 is v06 with the 13 front buildings moved to their own files, see "Building files"; v06 is v05 with the avenue vernacular buildings and mid towers, and the objects the hero camera never sees culled into `_culled`): a Cambridge-scale (≈6 km across) ring
 city of sloped tiers rising to Old Town at the centre, six inclined spoke avenues, and one-way ring
 avenues in every ring.
 
@@ -61,7 +61,7 @@ and run in node to produce the exact geometry Blender builds, so the plan and th
 | `citygen_cli.js` | `node citygen_cli.js plan.json build/build.json` writes the build list Blender reads. |
 | `build_city.py` | Run inside Blender. Rescales and regrades the hand-built scene onto the plan, then builds the generated collections `19`–`26` (Old Town and the Lantern in `23_NBHD_CORE`), hides the temple and cuts the canals out of the hand-built ground and canal walls (`27_CANAL_CUTS`, Boolean modifiers). |
 | `plan_page/` | The city planner: `head.part.html` + `script.part.js` + `citygen.js`, joined by `assemble.py` into `atlantis-city-plan.html` (committed, so the planner opens straight from the repo; its live plan is kept in the published artifact's store). |
-| `oneoff/` | One-time scene edits kept for reference (the avenue widening, the v06 cull of unseen objects). |
+| `oneoff/` | One-time scene edits kept for reference (the avenue widening, the v06 cull of unseen objects, the building files of v07, the avenue of v08, the mid-range buildings of v09, the Lantern and skyline of v10, the tide garden of v11, the tower tops of v12). |
 
 ## Rebuild the scene
 
@@ -81,9 +81,98 @@ Pass `"DO_REGRADE": False` to rebuild only the generated city, or `"DO_BUILD": F
 hand-built scene. Rerunning is safe: every object it moves keeps its original transform (object
 property `rg_orig_loc`, mesh attribute `rg_orig_co`, curve property `rg_orig_pts`) and starts from it.
 
+## Building files
+
+The 13 buildings nearest the hero camera, the 11 blocks behind them and the avenue's furniture and tram each live in `../buildings/<name>.blend`, linked into v08 and, from it, v09 and v10. To change one:
+
+1. Open its file. Edit or add **meshes in the collection named after the building**; only that collection is
+   exported. The `view (not exported)` collection holds the hero camera's move (`HeroView`, frames 1–250) and the sun.
+2. Save it, then run the hero export below. The scene picks the change up by itself.
+
+- The origin is the building's place on the avenue and local axes; the scene's empty of the same name puts it there.
+- Keep the collection's name: the scene finds it by that. A missing file or collection stops the export.
+- `MAT_AP_Void` (windows) and `MAT_AP_Clerestory` / `MAT_AP_Glow` (bands) light up at night **by name**. So do four
+  materials of the front buildings: `MAT_BK_WinWarm` (amber windows), `MAT_BK_Room` (the rooms behind shopfronts),
+  `MAT_BK_Clerestory` (blue attic bands) and `MAT_BK_Lantern` (`NIGHT_BUILDINGS` in `export_hero.py`).
+- The materials come from `../buildings/_materials.blend`; change a shared colour there. A new material in a building
+  file needs its own name: the export stops if two files have different materials under one name.
+- Text and curves are not exported (it prints a warning): convert them to meshes.
+
+Share is of the screen area the 41 visible avenue and mid-tower buildings take up; distance is the camera's nearest.
+
+| Object | Share | Distance |
+|---|---|---|
+| `AVN_AP_block_belt_R_00_0_n1` | 19%   | 50 m     |
+| `AVN_AP_block_belt_L_00_0_n1` | 18%   | 50 m     |
+| `AVN_AP_block_belt_L_00_1`    | 12%   | 89 m     |
+| `AVN_AP_block_belt_R_00_0`    | 12%   | 78 m     |
+| `AVN_AP_block_belt_R_00_2`    | 5%    | 119 m    |
+| `AVN_AP_block_belt_L_00_0`    | 4%    | 68 m     |
+| `AVN_AP_block_belt_L_00_2`    | 4%    | 110 m    |
+| `AVN_AP_block_belt_R_00_1`    | 4%    | 98 m     |
+| `AVN_AP_block_belt_L_00_2_m`  | 3%    | 142 m    |
+| `AVN_AP_block_belt_L_00_0_n0` | 3%    | 35 m     |
+| `AVN_AP_block_belt_R_00_2_m`  | 2%    | 151 m    |
+| `AVN_AP_block_belt_L_01_0`    | 2%    | 174 m    |
+| `AVN_AP_block_belt_R_00_0_n0` | 2%    | 35 m     |
+
+### The designs
+
+`front_buildings.py` models all 13 with `building_kit.py` (walls with real openings, mouldings, tiled roofs, rails,
+planting). Each building is one function, in metres, front at -y and the camera always on its +x side:
+
+```sh
+flatpak run --command=blender org.blender.Blender --factory-startup -b --python-exit-code 1 \
+  --python "$PWD/front_buildings.py" -- L_00_1 R_00_0      # no names: all 13. --out DIR: write copies elsewhere
+```
+
+**It replaces everything in the building's collection.** It refuses a file whose meshes were edited by hand since it
+last wrote them; `--force` overwrites those edits. So work on a building either in Blender or in the script, not both.
+
+- Nothing may reach past y = -10.45 between 8.4 and 11 m up: the skywalk passes there (`test/test_building_kit.py`).
+- Colours are free, but each new roughness/metallic pair costs draw calls: keep to `ROUGH`, `SATIN`, `METAL`, `GLASS`.
+- The export drops faces no hero camera sees, so back walls cost nothing on the page.
+- The page's shadow pass skips triangles smaller than a shadow-map texel (`SHADOW_MIN_AREA`, about 0.02 m2).
+
+`oneoff/split_buildings.py` did the split (v06 → v07, positions unchanged) and can move more buildings out: pass their
+names after the input and output .blend. `test/linked_files_check.py` checks the export's handling of linked files
+and `test/test_building_kit.py` the kit and the 13 designs (run both in Blender, commands in their docstrings).
+
+### Avenue, far blocks and plants
+
+- **`avenue.py`**: `AVENUE_dressing` (grassed track, rails and terminus, kerbs, crossings, flower beds, kiosks, the tram
+  stop, the walkway lifts) and `AVENUE_tram`, in world coordinates, written by `front_buildings.py` like the houses. The
+  plain lift shafts in the generated `SKYWALKS` mesh are left out of the export (`LIFT_BOX`). The tram is exported apart
+  (`HERO_tram_*`) and driven by `src/lib/city/tram.ts`.
+- **`skywalk.py`**: `SKYWALK_avenue`, the raised walkway along both sides of the avenue (branching columns, ribbed
+  timber hull with downlights, rails, planters, solar shades), written by `front_buildings.py` too. The export drops the
+  generated `SKYWALKS` mesh inside `SKYWALK_BOX`, which it replaces.
+- **`mid_buildings.py`**: the park blocks, the `MID_mid_*` towers with their `POWER_FLOWER_*` files, and the
+  neighbour buildings the camera sees, with their colours in `../buildings/_materials_mid.blend`. Walls whose colour is named
+  `Facade*` get their windows from the page (`cityLight.ts`). Run it with `--` and no names for all; it refuses to
+  overwrite a file changed by hand unless given `--force`. `oneoff/link_mid.py` makes v09 from v08.
+- **Far blocks** (`front_buildings.FAR`, 200–350 m away): each file holds the detailed model and one hidden object,
+  `<name>_shell`, a plain body. The export photographs the detail by day and by night (`far_atlas.py`) and the page gets
+  the shells wearing the two pictures (`NIGHT_FarBlocks`): 17k triangles instead of 281k. Edit the detail as usual; if you
+  change the building's outline, change the shell too.
+- **`vegetation.py`** models the street plants (trunk, leaf and flower or fruit meshes). Trees more than `TREE_CARD_DIST`
+  (100 m) away become flat cards with a picture of their species, all in one mesh (`HERO_TreeCards`).
+- **Lettering**: "Welcome to Atlantis" is set in Cinzel Decorative (`../fonts/`, SIL Open Font License, converted from the
+  site's `@fontsource/cinzel-decorative`), as wide as before because the page fits the camera to its width. Its marble and
+  gold are drawn by the page (`src/lib/city/lettering.ts`).
+- `oneoff/link_avenue.py` makes v08 from v07 (commands in its docstring). Run it again after changing `vegetation.py`;
+  changes to `avenue.py` or `front_buildings.py` only need those files written again.
+- The airships are not in the scene: the page builds them (`src/lib/city/airship.ts`, flown by `blimps.ts`). Six
+  fly the far circle from `hero_props.json`; two more cross the avenue.
+
+On the page, `src/lib/city/cityLight.ts` splats every lamp, lantern and lit shop into one light map of the street, draws
+windows on the plain towers (materials named `HERO_FACADE*`) and lays the paving, `sway.ts` moves the leaves, and none of
+them costs a draw call. The export also places the avenue lamps, their bulb strings (`HERO_festoon`) and their banners
+(`HERO_banners`, `LAMP_BANNERS`).
+
 ## Hero export
 
-`export_hero.py` writes the `/city` page's hero view from v06, the current file: only what the hero camera (`Camera.001`,
+`export_hero.py` writes the `/city` page's hero view from v12, the current file: only what the hero camera (`Camera.001`,
 frames 1–250) can see, culled, joined, decimated by distance and AO-baked. The cull geometry is in
 `hero_geom.py`. It **never saves the .blend** and leaves the scene as it found it: everything it builds lives
 in a scratch scene `HERO_EXPORT_SCENE` (collection `HERO_EXPORT`), every ID it makes carries the custom
@@ -95,16 +184,16 @@ cd concept-assets/city/generators
 node -e 'const fs=require("fs"),C=require("./citygen.js");fs.mkdirSync("build/hero",{recursive:true});fs.writeFileSync("build/hero/plan_blimps.json",JSON.stringify(C.generate(require("./plan.json")).blimps))'
 ```
 
-Then run it **headless** on the saved v06 (about a minute and a half; `--factory-startup` keeps add-ons out). This is
+Then run it **headless** on the saved v12 (about a minute and a half; `--factory-startup` keeps add-ons out; the paths are absolute because the flatpak doesn't start in this directory). This is
 the default and the only tested way to run it:
 
 ```sh
-flatpak run --command=blender org.blender.Blender --factory-startup -b ../Atlantian_plaza_blockout-v06.blend \
+flatpak run --command=blender org.blender.Blender --factory-startup -b "$(dirname "$PWD")/Atlantian_plaza_blockout-v12.blend" \
   --python-expr 'G="'$PWD'/"; exec(open(G+"export_hero.py").read(), {"__name__":"eh","__file__":G+"export_hero.py","OUT_DIR":G+"build/hero/"})'
 ```
 
 It reads the .blend as saved on disk, so unsaved edits in an open Blender session are not exported. The
-opened file must be `BLEND` (default `Atlantian_plaza_blockout-v06.blend`, compared by file name, so a stale
+opened file must be `BLEND` (default `Atlantian_plaza_blockout-v12.blend`, compared by file name, so a stale
 or `_before-*` copy is refused); export another with the env var `HERO_BLEND` (e.g. `HERO_BLEND=Atlantian_plaza_blockout-v05.blend` before
 `flatpak run`) or the exec global `"BLEND"`. Where the
 .blend lives outside the flatpak's default view (an external drive), add `--filesystem=<dir>`; Blender
@@ -155,16 +244,57 @@ kept object by object: per-object near meshes would blow the 300 draw-call budge
 detail (no back-face drop, no decimate) and the finest AO subdivision. The scene objects' names are taken by the originals, so the copies are built as
 `<name>@hero` and the suffix is stripped from the glb afterwards.
 
-`hero_glb.mjs` turns `hero_raw.glb` into `static/city/hero.glb` (git-ignored until the look is approved)
+`hero_glb.mjs` turns `hero_raw.glb` into the packages `static/city/hero-*.glb` (see "Packages"; git-ignored until the look is approved)
 and copies `hero_props.json` beside it. It runs `dedup` (accessors, meshes, textures; not materials, which
 the page finds by name), `instance` (min 5: trees and lamps become `EXT_mesh_gpu_instancing`), `weld`,
 `prune`, `quantize` and `meshopt` (medium), and prints the size, triangles and draw-call estimate:
 
 ```sh
 npm i                     # once: glTF-Transform and meshoptimizer, from public npm
-node hero_glb.mjs         # [in=build/hero/hero_raw.glb] [out=../../../static/city/hero.glb]
-node --test test/hero_glb.test.js   # budget tests; they skip when static/city/hero.glb is absent
+node hero_glb.mjs         # [in=build/hero/hero_raw.glb] [outDir=../../../static/city]
+node --test test/hero_glb.test.js   # budget tests; they skip when static/city/hero_packages.json is absent
 ```
+
+Trim of 28 December 2026 (v11): `drop_buried()` leaves out faces that baked black and that no camera position sees
+(142,288 of them, nearly all the hidden beds of the canal wall's stone courses under the plaza), and `joinPalettes()` in
+`hero_glb.mjs` joins each tile's palette meshes into one, with roughness and metalness per vertex in `_RM`
+(`src/lib/city/palette.ts` reads it). The glb went from 672,640 triangles, 241 draw calls and 7.63 MB to 493,975, 173 and
+6.83 MB; the busiest frame on the page from 1.48 M triangles and 288 draw calls to 1.12 M and 228. Positions are quantized
+to 16 bits: 14 put thin layers (the lamp banners' emblems, the balcony doors) on one plane, where they flickered.
+
+### Packages
+
+`hero_glb.mjs` writes the city as `hero-well.glb` (the camera, the words, the garden and everything within 27 m of the
+well: all the opening shows, 0.62 MB), `hero-avenue.glb` (near buildings, lamps, trees; 4.08), `hero-core.glb` (the
+Lantern and the middle distance; 1.75), `hero-skyline.glb` (0.43) and `hero-traffic.glb` (what moves; 0.02), and
+`hero_packages.json`, which lists them and the robots' files with their sizes. `src/lib/city/packages.ts` loads them:
+`DEFAULT_LOADING` chooses "preload" (wait for all) or "stream" (open on the well, then one package at a time, each
+compiled first and faded in). Both draw the same frame; `/city?load=stream` and `?load=preload` try either in development.
+`load()` takes `onProgress`, the true share of the bytes that have arrived. The split costs 5 draw calls and 2 more shadow
+meshes. A new part of the scene goes in a package by its node's name (`PACKAGE_OF`).
+
+### The lighter mode
+
+`src/lib/city/quality.ts`: when frames average over 34.5 ms (29 a second) for 2.5 s the page steps down, and never back up. Twice too slow
+goes down two levels at once, and so on. In order: sharpness to 80% with 2 samples for smooth edges; no smoothing; sharpness
+to 65%, no sky mirrored in polished stone and no shadows from what moves (the city's own is drawn once and kept);
+sharpness to 50% and half of the walkers; sharpness to 42%. Behind the loading picture the page times a few frames
+(`chooseQuality`) and opens at the level that suits, so a slow device never shows a crawl. `/city?quality=0` to `5` holds a level in development. Smoothing starts at 4 samples on a computer and 2 on a touch screen.
+
+### Hidden surfaces
+
+`src/lib/city/occluder.ts`: before anything is coloured, each package's large still surfaces are drawn into the depth buffer
+alone, so what stands behind them is never coloured. About 320,000 plain triangles and 7 draw calls more, and a quarter
+to a third less time down the avenue on a Radeon 610M, for the same picture (under 100 pixels in 1.8 million differ). A new
+material that covers a lot of the view goes in its `LARGE` list; one that cuts part of itself away must set `CUT_AWAY`.
+
+### Light
+
+The page's sun is `SUN_ROUND`/`SUN_UP` in `export_hero.py` (78 degrees round to the right, 37 up), not the blend file's:
+low and from the side, so its shadows cross the avenue. The balance of sun and sky is `SUN_*` and `ENV_INTENSITY` in
+`CityHeroScene.ts`; the sky's colours, clouds, stars and moon are in `sky.ts` (the moon's photograph and licence are in
+`concept-assets/city/moon/`). Shadows are sampled over the ground each pixel covers (`steadyShadows`), which more than
+halved the shimmer they caused far up the avenue. At night two lamps behind the camera (`rearLights`) light the nearest paving.
 
 The tuning knobs (cull margin, bands, tiles, decimate ratio, subdivision, AO, lamps, blimps) are the
 constants at the top of `export_hero.py`. Budget: glb + props ≤ 10 MB, ≤ 300 draw calls, ≤ 1.5 M
@@ -178,6 +308,16 @@ Walk paths keep `WALK_CAMERA_CLEARANCE` (8 m, measured from a walker's chest) fr
 every frame 1–250 (`hero_geom.clear_runs`). Only the avenue pavements have walkers; none circle the
 plaza. Lamp heads are tagged by the head cube's
 own vertices, so only the head carries `NIGHT_Lamp`; `test/hero_glb.test.js` checks both.
+
+### Still pictures
+
+`make_stills.mjs` photographs the running page into `static/city/still-{day,night,avenue}[-tall].webp`: the opening view
+shown while the city loads (the site's cover lifts onto it after 8 s at most) and the avenue by night, which stands in
+where there is no WebGL. Run it after any export or page change that alters the look, with the dev server up; it takes
+about two minutes.
+
+The well's shaft is modelled from the inside only, so the page adds a plain sleeve round it that only the sun's shadow
+sees (`SHAFT_SLEEVE` in `CityHeroScene.ts`). Change it with `DRUM` in `well.py`.
 
 ### Idle spots
 
@@ -316,83 +456,65 @@ avenue pavement at its foot, before the walk paths start (8–17 m out; the one 
 
 v06 result: 14 spots, 7 `well` and 7 `avenue`, as in v05.
 
+v11 result: 10 spots, 3 `well` and 7 `avenue`: the tide garden's pools and benches take the room of four. The page
+uses `CONVO_GROUPS` (4) of them; `test/hero_glb.test.js` asks for at least 8.
+
 ### Drone spots
 
-`drone_sky()` and `drone_spots()` give the page's delivery drones (`src/lib/city/drones.ts`) where to drop
-parcels and how high to cruise. Both run after the talk spots, on the BVH of every in-frustum chunk:
+`drone_spots()` gives the page's delivery drones their stops, `DRONE_STOPS`: placed by hand on the plaza, by the kiosks and the
+track's end, on the pavements, the skywalk landings and two roofs. Each may move up to `DRONE_SNAP` (1.5 m) to a place that
+is level over the pad (`DRONE_PAD_R`), has `DRONE_COLUMN_H` (120 m) free above it, is under no tree, keeps `DRONE_PEOPLE_CLEAR` from
+everyone who sits, leans, talks or walks, lies outside `DRONE_LANES` (the carts' and strollers') and has its hovering drone
+seen from `DRONE_MIN_FRAMES` sample frames. The export raises if fewer than `DRONE_STOPS_MIN` (13) of them fit, and prints why
+each lost one did. `drone_sky()` gives the heights the drones keep above.
 
-- **Sky** (`drone_sky`): downward rays every `DRONE_SKY_STEP` (2 m) from `GROUND_TOP` find the top surface
-  (anything: the Text, skywalks, hidden chunks) over `DRONE_SKY_AHEAD` (640 m) along the avenue from the camera,
-  `DRONE_SKY_BACK` (160 m) behind it and `DRONE_SKY_HALF_W` (260 m) either side. Per `DRONE_SKY_CELL` (8 m)
-  cell the highest hit or tree top (the trees are not in the BVH, so their boxes count; `hg.pool_max`, tested),
-  rounded up to the metre, 0 where nothing is. `drone_sky` is `{origin: [x, z], cell, nx, nz, h}` in glTF space:
-  `origin` the corner with the least x and z, `h` row-major by z.
-- **Ground spots**: the talk spots' centres (open plaza and pavement, see "Talk spots") with `DRONE_COLUMN_H`
-  (120 m) free straight up from the centre and four points `DRONE_COLUMN_R` (1.2 m) out, and no tree box over them.
-- **Roof pads**: cells of the 2 m top map that are level (`IDLE_FLAT_NZ`), exported, not water, a skywalk, a tree
-  or the Text (`DRONE_ROOF_SKIP`), at least `DRONE_ROOF_MIN_H` (4 m) above the nearest walk path point, level to
-  `DRONE_ROOF_TOL` (0.15 m) over the cells `DRONE_ROOF_PATCH` either side (`hg.flat_patch`, tested: a 6 × 6 m
-  pad), within `DRONE_RANGE` (320 m) of the camera path and under no tree.
-- **Kept**: the point `DRONE_VIEW_H` (3 m) above the spot (a hovering drone) must be `DRONE_CAMERA_CLEARANCE`
-  (10 m) from the camera path and seen, in the 16:9 view and unoccluded, from at least one sample frame; every
-  such frame is listed. Then `DRONE_SPOT_SPACING` (6 m) apart, ground first, at most `DRONE_MAX_ROOFS` (60)
-  roofs (stride-picked).
+### Doors
 
-Each spot is `{pos, kind, frames}` in glTF space: `kind` `ground` or `roof`, `frames` the sample frames that
-see the hovering drone. `export_report.json` has the counts.
+`doors()` finds where people leave the avenue's pavements, for the errands of `streetLife.ts`: recessed doorways, by level
+rays along the fronts; side streets with ground to walk on (a canal is none); and the glazed shop doors listed in
+`DOORS_PLACED`. Each has how far past it people are still in sight (`deep`).
 
-v05 result: 15 spots. 7 ground: 5 on the walkway round the well and 2 on the avenue pavement 60–75 m out (the
-other 7 talk spots have a tree or overhang above them, or are within 6 m of a kept one); 8 roof pads, 40–58 m
-up on the avenue frontage 80–280 m out (33 seen before spacing). No spot is seen after sample frame 86: from
-there on the camera looks down into the well. The sky grid is 66 × 101 cells, highest 128 m; it and the spots
-take `hero_props.json` from 41.7 KB to 89.5 KB. `hero_raw.glb` is unchanged (two runs: the same SHA).
+### The camera's aim
 
-v06 result: 14 spots: 6 ground and 8 roof pads, 34–46 m up (the vernacular roofs are lower than v05's
-facades); 19 roofs seen before spacing. `hero_props.json` is 71.8 KB (fewer idle spots).
-
-v06 bake (with palettes): `hero.glb` 3,448,692 + `hero_props.json` 71,836 bytes; 450,298 triangles, 229
-primitives (about 229 draw calls) in the glb; `stats()` on `/city` at 3292×1205, every 1/40 of the scroll with
-and without the drop: 98–265 calls, at most 1,256,802 triangles (without palettes: 399 calls). The table
-below is the v05 measurement.
-
-Final budget, measured on `/city` with the whole page running (blimps, water, people, night list):
-
-| What | Budget | Measured |
-|---|---|---|
-| `hero.glb` + `hero_props.json` | ≤ 10 MB | 4,032,916 + 41,705 bytes = 3.89 MiB |
-| `stats()` draw calls, whole frame, day | ≤ 300 | 69–71 (frame 250) to 258 (peak), at 1280×720 and 390×844 |
-| `stats()` draw calls, whole frame, night | ≤ 300 | 83–94 (frame 250) to 272 (peak) |
-| `stats()` triangles, whole frame | ≤ 1.5 M | 1,000,957 (frame 250) to 1,090,092 |
-| Main pass alone | | 67–69 (frame 250) to 256 calls; 497,576 to 586,649 triangles |
-| Sun shadow pass (desktop only) | | 2 calls: the merged caster proxy (484,229 triangles) and the people |
-| Night bloom path | | +14 calls |
-| Mobile (`pointer: coarse`: no shadows, 100 people) | ≤ 300 | 78 calls / 503,020 triangles at frame 250, 256 / 577,049 at frame 1 |
-
-`stats()` counts every pass of a frame, so on desktop it includes the shadow pass and, at night, the
-bloom passes. The sun shadow casters near the plaza (96 meshes and 16 instanced meshes, about 110
-shadow draw calls, which put the desktop frame at 365 by day and 383 by night) are merged at load into
-one position-only mesh, `ShadowProxy` (`src/lib/city/shadowProxy.ts`). It is on a layer the camera
-sees only while the shadow map renders, so the main pass never draws it. The rendered frames match
-the per-mesh casters (at most 0.002% of pixels differ by more than 8/255).
+The camera keeps `Camera.001`'s path but looks where that one looks later in the scroll (`hg.aim_frame`, `AIM_AHEAD`), so the
+Lantern is in view from about 35% of the scroll. It is done in the export because what no frame sees is left out. An upright
+phone has its own end view, narrower and tilted up (`heroCamera.ts`, `UPRIGHT_*`); that one lies inside the wide view's cull.
 
 ## People
 
-`export_people.py` bakes the `/city` walkers from the PSX character pack in `Assets/People` (rigged
-Mixamo FBX). It needs no .blend, only reads the pack and never writes to it:
+The people on the page are our own Atlanteans, made in code: `src/lib/city/atlanteans.ts` and the files beside it (see
+`tools/people-lab/README.md`), drawn by `atlanteanCrowd.ts` in one call. They need no export of their own, only the hero's
+`walk_paths`, `idle_spots`, `talk_spots` and `doors`.
+
+### On the page
+
+`src/lib/city/people.ts` plans where they go, seeded, so every load looks the same:
+
+- **Walkers**: `PEOPLE_PER_PATH` on each walk path, and the strollers and errands of `streetLife.ts`.
+- **Idle** (`planIdlers`, `idlerPose`): `IDLE_SITTERS` and `IDLE_LEANERS` (fewer on mobile) from a seeded shuffle of the
+  spots, each kind `IDLE_GAP` from its own. A sitter must fit the drop (`SIT_DROP_TOLERANCE`); a forward leaner is scaled so
+  that the forearms meet the rail's `top` (`leanFwdScale`).
+- **Skywalks** (`LOOKOUTS` in `streetLife.ts`): one person on each leans on the railing and looks out over the avenue, in the
+  gap between two flower troughs that the end of the scroll sees into. Change `skywalk.py`'s railing or troughs and these
+  must follow. An upright phone's view is too narrow to show them.
+- **Conversations** (`planConvos`, `convoShare`): `CONVO_GROUPS` of `CONVO_SIZE` at distinct talk spots, in a circle, taking
+  turns to talk. With `botSlots` one place in that many groups goes to a minibot, and `makeRoom` opens the circle until it
+  has `BOT_ROOM` (1.35 m) to its nearest neighbour.
+
+If making the cast fails, the page walks plain capsules instead (`createPeople`).
+
+### The old bake (not used)
+
+Until December 2026 the walkers were baked from the PSX character pack in `Assets/People` by `export_people.py` and
+`people_glb.mjs`. The page no longer loads the result, and `people.glb` and `people_meta.json` are out of the repo: the
+pack's licence doesn't allow passing its models on, so don't add them again. The scripts and the notes on them stay:
 
 ```sh
 cd concept-assets/city/generators
 flatpak run --command=blender org.blender.Blender --factory-startup -b --python "$PWD/export_people.py" \
   -- "$PWD/build/people"                      # [out_dir] [assets=/run/media/.../Assets/People]
 node people_glb.mjs        # [in=build/people/people_raw.glb] [out=../../../static/city/people.glb]
-node --test test/people_glb.test.js   # skip when static/city/people.glb is absent
-# contact sheets of the sit and lean poses against a ledge and a wall (build/people/check_poses.py, git-ignored):
-flatpak run --command=blender org.blender.Blender --factory-startup -b --python "$PWD/build/people/check_poses.py" \
-  -- "$PWD/build/people/people_raw.glb" "$PWD/build/people/people_meta.json" "$PWD/build/people/sheets"
-# one sheet of lean, lean_fwd (against its measured rail), stand and talk, side / front / three-quarter rows
-# (build/people/check_poses2.py, git-ignored; [variants 0,3,..] [cell px]):
-flatpak run --command=blender org.blender.Blender --factory-startup -b --python "$PWD/build/people/check_poses2.py" \
-  -- "$PWD/build/people/people_raw.glb" "$PWD/build/people/people_meta.json" "$PWD/build/people/poses.png" 0,1,3,6,7,9,10,11 180
+node --test test/people_glb.test.js   # skips when static/city/people.glb is absent
 ```
 
 - **Cast** (`people_cast.py`, tested): `PEOPLE_VARIANTS = 12` from `Models/Rig` and `Extras_Rig`
@@ -453,49 +575,6 @@ flatpak run --command=blender org.blender.Blender --factory-startup -b --python 
 `people_glb.mjs` runs `prune`, `quantize` (morph targets included) and `meshopt`, writes
 `static/city/people.glb` and copies `people_meta.json` beside it: 2.20 MB (11 morph targets), 14,583
 triangles for one of each person (about 1,200 each).
-
-On the page (`src/lib/city/people.ts`) each variant is one InstancedMesh with the shared atlas material;
-walkers pick a variant by a seeded weighted draw (uniforms at `UNIFORM_WEIGHT` 0.5 against a civilian's 1)
-and show walk key `floor(phase · keys)` for phase = distance walked / (variant `cycle_m` × walker scale),
-one key at 1 and the rest 0. Without `people.glb` or `people_meta.json` the page walks capsules instead.
-More people stay put at the export's `idle_spots` and `talk_spots`, after the walkers in the same per-variant
-InstancedMeshes (no extra draw calls):
-
-- **Idle** (`planIdlers`, `idlerPose`): `IDLE_SITTERS` (12; `IDLE_SITTERS_MOBILE` 8) sitters and
-  `IDLE_LEANERS` (3; `IDLE_LEANERS_MOBILE` 1: a tenth of the 28 and 12 there were) leaners, from a seeded
-  shuffle of the spots, each kind `IDLE_GAP` (2 m) from its own kind, with a weighted variant pick and the
-  walkers' height scale; their `sit`, `lean` or `lean_fwd` key is set once and never touched per frame.
-  Neither kind fills in for the other. A sitter's origin is the ledge edge moved back `sit_edge` (scaled)
-  along its facing and `sit_seat_h` (scaled) below the ledge top; a sit spot whose drop misses the picked
-  person's seat height by more than `SIT_DROP_TOLERANCE` (0.12 m) is skipped. Of the leaners,
-  round(`LEAN_FWD_SHARE` 0.5 × leaners) lean forward where the spot's `top` fits the picked person:
-  `leanFwdScale` scales them (within the walkers' range) so `lean_fwd_top` meets the rail top, within
-  `LEAN_FWD_TOLERANCE` (3 cm); they turn round to face the rail, their origin `lean_fwd_front` (scaled) out
-  from it. The rest lean back, their origin the wall foot moved out `lean_back` (scaled). With v05's spots
-  that is the same 8 sitters on mobile and 12 of the 13 that fit on desktop (the avenue's outer pavement
-  edge, 100–160 m out), 2 forward leaners on the well railings and 1 back leaner on an avenue facade
-  (mobile: 1 forward leaner).
-- **Conversations** (`planConvos`, `convoTalkers`): `CONVO_GROUPS` (4) groups of a seeded `CONVO_SIZE` (2–5)
-  people at distinct talk spots, each a different variant while the cast has any left, spaced round a
-  circle about `CONVO_GAP` (0.95 m) apart (at least `CONVO_MIN_R` 0.55 m radius) and facing its centre,
-  with a little seeded jitter in radius, angle and facing. Each group loops a seeded schedule of
-  `CONVO_TURNS` (24) turns of `CONVO_TURN_S` (2.5–6 s): one talker per turn, a different one each turn, with
-  a `CONVO_OVERLAP` (0.3) chance of a second chipping in, so never more than two at once. A talker steps
-  between `talk` and `stand` in beats of `CONVO_BEAT_S` (0.5–1.1 s: talk, talk, stand…), everyone else
-  stands; update() writes a member's key only when it changes. With v05's spots (`CONVO_SEED` picked for a
-  spread) the groups are 2, 3 and 5 on the well walkway and 4 at the avenue's foot.
-
-With `botSlots` (`MINIBOT_TALKERS`, 2) one member of that many groups is left out for a minibot (see
-"Minibots"), so the people are 2 fewer; `People` also returns `walkers` (the minibots step round them).
-
-Reduced motion freezes the scene clock, so the conversations hold their first beat. The capsule fallback and
-an old (version 2) meta have no conversations or forward leans. `PEOPLE_PER_PATH` stays 30
-(120 walkers; 40 per path took the frame to 1.54 M triangles when the idle people came in). With the robots,
-at 2908×1271 desktop with shadows the frame peaks at 253 draw calls by day and 269 by night, and 1.432 M
-triangles (scroll 0, 0.3, 0.6, 0.75, 0.85, 0.95, 1).
-
-The pack is the user's own purchased asset. Like the hero, `people.glb` and `people_meta.json` are
-git-ignored until the user approves the look and its use on the site.
 
 ## Robot
 
@@ -631,26 +710,21 @@ Person-sized mechs from the same `robot.glb` taking part in the people's things 
 No export of their own: they use the bake's `ROBOT_V<i>_LOD` meshes (see "Robot") and its `walk` and `idle`
 clips, and the hero's `walk_paths` and `talk_spots`.
 
-- **Who**: `MINIBOT_WALKERS` (6; `MINIBOT_WALKERS_MOBILE` 4) walk the walk paths, round robin over the four,
-  spread over each path's there-and-back cycle; `MINIBOT_TALKERS` (2) stand in conversations (`planMinibots`,
+- **Who**: `MINIBOT_WALKERS` (6; `MINIBOT_WALKERS_MOBILE` 4) walk along the two kerbs in turn (`kerbPaths`);
+  `MINIBOT_TALKERS` (2) stand in conversations (`planMinibots`,
   tested, seeded per bot from `mulberry32(MINIBOT_SEED + i)`). Each is a variant and palette (every variant and
   palette comes round before any repeats) and a height, `MINIBOT_HEIGHT` 1.2–1.8 m for a walker,
   `MINIBOT_TALK_HEIGHT` 1.25–1.6 m in a conversation (the bake scaled by height / 4.063).
-- **Where they walk**: a walker paces the first `MINIBOT_WALK_RANGE` (120 m) of its path from the plaza end,
-  there and back (a loop is walked whole), spread over that cycle. The paths run 600 m up the avenue, where a
-  1.5 m bot is a few pixels; over the first 120 m (40–160 m from the camera) it is 25–100 px tall at 1271 px.
-  Sampled every 10 s over 1200 s, some walker is over 40 px tall 97% of the time at frames 1, 51, 76 and 88
-  (was 32%, 33% and, at frame 101, 10% on the whole paths); from frame 101 they are below the frame.
-- **Walking**: at the variant's own stride, scaled (`walk_cycle_m` × scale per `walk_duration_s`: 0.93–1.40 m/s,
-  inside the people's 0.9–1.5), so the walk clip plays at its own rate and its time follows the distance
-  walked (`robotWalkTime`): no foot slide. They ping-pong like the people (within their range). A walker steps aside
-  round the people on its path (`dodgeOffset`, tested): from each one whose sideways place is within
-  `MINIBOT_DODGE_R` (0.8 m) it is pushed to that distance, in full within `MINIBOT_DODGE_NEAR` (1 m) along the
-  path and easing out to `MINIBOT_DODGE_FAR` (3 m), clamped to `MINIBOT_LANE_MAX` (0.8 m) from the path line
-  (the lamps stand 1.83 m out, a tree 1.03 m, the idle people 2 m). It is a function of the clock and the
-  people's own (stateless) walk, so it replays and freezes with them. Over 300 s a walker overlaps someone 1.6%
-  of the time (6.8% without the dodge; people overlap each other 1.7%).
-- **Conversations**: `createCharacterPeople` with `botSlots` leaves out one member of each of that many
+- **Where they walk**: those at one kerb share its first `MINIBOT_WALK_RANGE` (120 m) from the plaza end; further up the
+  avenue a 1.5 m bot is a few pixels. Each paces a stretch of its own, there and back, `MINIBOT_APART` (8 m) from the next,
+  so they never bunch, whatever their speeds. They keep `MINIBOT_KERB` (0.6 m) to the road's side of the path, the edge of
+  where people walk, and turn round over the last and first `TURN_M`.
+- **Walking**: at the variant's own stride, scaled (`walk_cycle_m` × scale per `walk_duration_s`: 0.93–1.40 m/s), so the
+  walk clip plays at its own rate and its time follows the distance walked (`robotWalkTime`): no foot slide.
+- **The people step aside** (`giveWay` in `people.ts`): from `GIVE_WAY_FAR` (4 m) before a minibot a walker on its path eases
+  over until they pass `GIVE_WAY_M` (1.05 m) to its side. It is a function of the clock alone, so it replays and freezes with
+  them. Over 600 s in the page no walking minibot came within 6 m of another or 1.05 m of anybody.
+- **Conversations**: `createAtlanteans` with `botSlots` leaves out one member of each of that many
   conversations (`pickBotSlots`, tested: groups of three or more first, so a group keeps two people; in each
   the member whose nearest neighbour stands furthest off, as a mech's arms reach about 0.87 m from its place)
   and returns their places as `slots`; a minibot stands there facing the circle's centre, playing `idle` from a
@@ -682,28 +756,26 @@ On mobile they add 1 call. The conversation minibots are in view from frame 1 to
 
 ## Drones
 
-The delivery drones need no asset: `src/lib/city/drones.ts` builds a low-poly PSX-style quadcopter in code
-(`droneGeometry`: a six-sided hull with a waist band, a raised spine and a camera pod, a stripe under the
-belly and a chevron on the nose and under the belly, four arms on the diagonals with motors and caps, two
-skids; 1.2 m across the motors, 1.7 m across the rotors, flat shaded, every vertex tagged with its livery
-piece) and its rotor
-blur (`rotorGeometry`: a translucent disc, darker at the rim, with one blade ghost across it and a guard
-ring round it, spun in steps of
-`DRONE_ROTOR_STEP_ANGLE` `DRONE_ROTOR_STEPS` times a second, neighbours opposite ways). They fly over the
+The delivery drones need no asset: `src/lib/city/drones.ts` builds them in code (`droneGeometry`: a manta-shaped hull
+with a raised back and a tail fin, swept arms to four ducted rotors, a winch and an eye under the belly; flat shaded,
+every vertex tagged with its livery piece) and their rotor blur (`rotorGeometry`: a translucent disc with three blade
+ghosts, spun in steps of `DRONE_ROTOR_STEP_ANGLE` `DRONE_ROTOR_STEPS` times a second, neighbours opposite ways). Their
+parcels are returnable capsules (`capsuleGeometry`): a hard shell with a livery band, a handle and a status lamp that
+glows at night, collected again by a later trip, since the city has no one-use packaging. They fly over the
 export's `drone_spots` and `drone_sky` (see "Drone spots"); without the spots there are none.
 
-`DRONE_COUNT` (6) drones each fly one trip after another (`planTrip`, tested), seeded per drone
+`DRONE_COUNT` (5) drones each fly one trip after another (`planTrip`, tested), seeded per drone
 (`mulberry32(DRONE_SEED + i)`), each trip a delivery or a pickup:
 
 - **Delivery or pickup** (in `createDrones`): parcels a delivery sets down stay on their spots until a pickup
   collects them. Each can be collected `DRONE_PICKUP_WAIT` (20–60 s, per parcel, from when it touches down)
   later. A drone setting off collects one that is ready, on a spot the camera sees and not within
   `DRONE_SPOT_GAP` of another drone's spots, with `DRONE_PICKUP_CHANCE` (50%), weighted by distance as
-  `pickSpot`; otherwise it delivers. When `DRONE_WAITING_MAX` (7) parcels lie about or are on their way
+  `pickSpot`; otherwise it delivers. When `DRONE_WAITING_MAX` (4) parcels lie about or are on their way
   (deliveries flying), it must collect a ready one (one in view first, else any), and with none ready it
   idles hidden for `DRONE_IDLE_S` (4 s). A delivery never goes to, or takes off from, a spot holding a
   parcel or another drone's spot (`taken`), and within the drones the spot gap is hard: with no spot left,
-  it idles. `DRONE_WAITING_START` (3) parcels already lie about at the start (seeded, on spots in view at
+  it idles. `DRONE_WAITING_START` (2) parcels already lie about at the start (seeded, on spots in view at
   the first frame if any), so the plaza is not bare for the first minute.
 - **Drop spot** (`pickSpot`): never a `taken` spot (-1 if every spot is); not within `DRONE_SPOT_GAP` (12 m) of another drone's drop or take-off spot (so
   at most two drones work round the well at once); one the camera sees at the current frame if any (a `frames` sample within `DRONE_VIEW_SLACK` 5 frames), weighted by 1 / distance from the
@@ -731,7 +803,7 @@ export's `drone_spots` and `drone_sky` (see "Drone spots"); without the spots th
   to the way out, and the cruise out.
 - **Pickup** (`planTrip` with `pickup`): the delivery run backwards at the hover. The same flight in
   (entry or take-off, cruise, glide) with no line out, then at the hover the drone turns square to the
-  parcel (`squareYawNear`: the nearest quarter turn, a box looks the same), lowers the empty line to the
+  parcel (`squareYawNear`: the nearest quarter turn, a square capsule looks the same), lowers the empty line to the
   parcel's top, hooks it (`DRONE_RELEASE_S`), winches it up to `DRONE_TETHER` and carries it off: the climb,
   turning to the way out, and the cruise out of view. The parcel lies on its spot until the hook (drawn by
   the pickup drone from the moment the trip is planned, even in its hidden gap) and never jumps.
@@ -740,33 +812,29 @@ export's `drone_spots` and `drone_sky` (see "Drone spots"); without the spots th
   Saltmarsh & Sons), each a strong hull, a contrasting trim (the waist band, which is the belly the camera
   sees from below, and the arms), a mark (a stripe down the spine and under the belly, a chevron on the nose
   and under the belly, or both; a mark a livery hasn't takes the colour it lies on), rotor guards and motor
-  caps, and its parcel colour and tape. Rolled per trip, seeded (never the drone's last one twice running);
+  caps, and its capsule's shell and band colours. Rolled per trip, seeded (never the drone's last one twice running);
   a pickup flies the livery of the parcel it collects, so a company collects its own. No extra draw call:
   the bodies read each vertex's piece (`liveryPiece`, `LIVERY_PIECES`) from a 8 × 10 float texture
   (`liveryTexture`: a row a livery) on the instance's row (a per-instance `livery` attribute), patched into
   the standard material's `color_vertex`; the rotor guards are white vertex colours times the instance
-  colour (the caps colour); the parcels take the instance colour and a per-instance `tape` colour, laid by
-  the fragment shader as a band 0.18 of the box wide round both ways (a cross on top, down the four sides).
+  colour (the caps colour); the parcels take the instance colour and a per-instance `band` colour.
 - **Pose** (`tripPose`): the heading follows the cruise curve and turns over the stops; the drone leans with
-  its acceleration (a central difference over 0.3 s divided by g, at most `DRONE_TILT_MAX` 0.4 rad), so it
+  its acceleration (a central difference over 0.3 s divided by g, at most `DRONE_TILT_MAX`), so it
   noses down speeding up, back braking, and banks into the curves; in the air it wobbles by `DRONE_WOBBLE_M`
-  and `DRONE_WOBBLE_TILT`. A hanging parcel never sinks into the drop spot.
+  and `DRONE_WOBBLE_TILT`. It rocks to a stop, bobs when a parcel comes off or on (`DRONE_KICK_M`), sometimes turns a
+  pirouette after a delivery, and its rotors spool up at take-off. A hanging parcel trails and swings on its line, and never sinks into the drop spot.
 - **Gaps**: off the exit point a drone is hidden for `DRONE_RESPAWN_GAP` (1–6 s) before its next trip. The
   first trips start part of the way through.
 
 Everything is a function of the scene clock, so reduced motion freezes the drones (and their rotors) like the
-people and robots. All drones are four InstancedMeshes: bodies (with sun shadows on desktop), rotor discs
-(transparent, no depth write, no shadows), parcels, lines and the `DRONE_WAITING_MAX` waiting parcels (one
-unit box scaled per instance; shadows) and
-nav lights (red on the port front motor, green starboard, a white strobe on the tail flashing
-`DRONE_STROBE_ON` 0.1 s every `DRONE_STROBE_PERIOD` 1.3 s; unlit HDR colours above the bloom threshold, shown
-only at night, scaled by mixMode's emissive level). That is 5 draw calls by day with shadows (3 on mobile) and
-6 at night, and about 3,700 triangles in the main pass (444 per body, 32 per rotor with its guard, 12 per
-parcel), about 6,600 with the shadow pass. Measured at 2908×1271 (desktop, shadows) over the whole scroll in
-0.02 steps with the pickups and liveries: peak 262 draw calls by day and 278 at night (unchanged), 1.475 M
-triangles (was 1.473 M).
+people and robots. All drones are five InstancedMeshes: bodies (with sun shadows on desktop), rotor discs
+(transparent, no depth write, no shadows), parcels with their lines, hooks and the `DRONE_WAITING_MAX` waiting ones (one
+unit capsule scaled per instance; shadows), nav lights (red to port, green to starboard, a white strobe on the tail
+flashing `DRONE_STROBE_ON` 0.1 s every `DRONE_STROBE_PERIOD` 1.3 s, and the eye; shown only at night, scaled by mixMode's
+emissive level) and work lights (a soft beam and its pool on the ground, at night, while a drone hovers over its spot).
+That is 5 draw calls by day with shadows and 7 at night.
 
-Simulated in the page over 900 s at scroll 1 (frame 1) in 0.5 s steps: 34 deliveries and 34 pickups, 2.2
+Simulated in the page (with six drones) over 900 s at scroll 1 (frame 1) in 0.5 s steps: 34 deliveries and 34 pickups, 2.2
 parcels waiting in view on average (besides those under a drone's own trip). A parcel leaves the ground
 only on a pickup's hook (tested over 1,200 s on a 12-spot plaza: never two on a spot, at most
 `DRONE_WAITING_MAX` waiting, every pickup in the livery of the parcel it collects).
@@ -780,6 +848,60 @@ page (scroll 0 is frame 250, the "Welcome to Atlantis" well) shows no drones. A 
 cross that title view; not done. Plans depend on the
 order of the updates (a drone sees the others' trips as they stand when it plans), as for the robots; when
 the clock goes back the drones start afresh from their seeds, so the same steps replay the same.
+
+## The Lantern's building and the skyline (v10)
+
+- **`lantern.py`** designs the Lantern (`../buildings/LANTERN_tower.blend`, 15,304 triangles). Rebuild it with
+  `mid_buildings.py -- LANTERN_tower`, then export; no relinking. From the ground up: a glazed public hall between eight root
+  buttresses, three blocks of cooling slots (each shorter than the one below, more of them carrying the current the
+  nearer they are to the heart), a garden terrace winding up outside, the glass heart in its cage of twisted ribs, and a
+  heat sink of sixteen fins under a mast. It must not read as a temple, a church or an office tower: an earlier crown of
+  petals went because it looked like the Lotus Tower in Colombo.
+- The part named `heart` is the glass, alone in its part: the page finds it by its material. Nothing may stand in it.
+- At 2.4 km a page pixel is 1 to 2 m, so nothing thinner than about 2 m shows.
+- **`skyline.py`** and `oneoff/link_lantern.py` make v10 from v09. Old Town is a business district: towers grow by up to
+  half (`stretch`), never over `lantern.highest` (`VALLEY` in front of the Lantern, `BEHIND` behind it), thin ones are made
+  1.8 times as thick, and most lose their masts for one of five flat office roofs; a few get solar cells, a garden dome or
+  a sky frame. Beside the Lantern none keeps a mast: a stepped, masted tower there looked like the Empire State Building.
+- **Colours**: `tower_colors` in `hero_geom.py` shares ten palettes (`TOWER_COLORS`: glass, stone, metal, terracotta) out from
+  the avenue's axis outwards, so neighbours differ in lightness as well as hue. Candy colours went too far, all blue-grey
+  looked like one shade. `QUIET` keeps the pale and the green one away from the Lantern. The export keeps the towers' faces
+  whole (band `sky`): Decimate bent the walls.
+- **On the page**: `lanternBody.ts` lights the tower from its heart and hangs three slow gold rings round it (one draw call);
+  `lanternBeam.ts` paints the glass; `cityLight.ts` gives far towers one of three window patterns and one of four window
+  tints, and pales them with distance. The camera's near plane is 0.8 m (`CAMERA_NEAR`): at 0.2 m, surfaces less than 2 m
+  apart flickered through each other on the Lantern. By day the picture goes through the composer too (desktop): with
+  the canvas's own antialiasing, edges against the sky jumped from frame to frame.
+
+## The tide garden (v11)
+
+The plaza round the well, `WELL_garden`: brim-full pools level with the street, stepping stones on both sides, mangroves,
+reeds and benches round an opening whose tiled shaft runs down to the sea.
+
+- **`well.py`** models it (`front_buildings.py -- WELL_garden` writes the file). Its sizes in capitals are repeated in
+  `src/lib/city/tideGarden.ts`; `tideGarden.test.ts` fails if they part.
+- The parts `tiles`, `water`, `falls` and `glow` stay meshes of their own in the glb. The first is a plain skin: the page
+  draws the mosaic, the paving, the mended marble and the stones on it from the distance to the well's axis.
+- **`oneoff/link_well.py`** makes v11 from v10: links the file, hides the old rings, gallery, collar and deck
+  (`KIT_Walkway_*`) and takes the shaft's square out of the old canal ledges, which ran through it.
+- Water levels lie further below the street than `TALK_TOL`, so no talk circle or parcel lands on a pool. The raised rim
+  and the benches have seats at sitting height, so `idle_spots` finds them: 17 of v11's 33 seats are here (67 spots in all).
+- `test/test_well.py` checks the triangle budget (42,000), that nothing stands in front of the words through the opening
+  camera, the 3 m clear way round, and the water levels.
+
+## The tower tops (v12)
+
+Six towers beside the Lantern keep their plain bodies and get an Atlantean crest each, one bold shape that reads from two
+kilometres off: a scallop shell, a moon gate, garden terraces, solar sails, a ribbed dome, a breaking wave. `skyline.CRESTS` says
+which tower gets which and how wide, `skyline.crest()` draws them, and `oneoff/link_tops.py` made v12 from v11 with them. It
+fails if one stands higher in the picture than 0.9 of the Lantern.
+
+## Street life
+
+`src/lib/city/streetLife.ts` adds people to those on the pavements (`people.ts` takes them as `routes`): strollers in twos and
+threes down one side of the road, across in front of the well and up the other, and errands from one door to another, the
+walker hidden while indoors. `carts.ts` draws the delivery carts: slow, on a loop each side of the track, stopping at the kiosks.
+The walkers' lanes, `WALK_LANES`, keep clear of the skywalk's posts and lifts. The tram now runs to just short of the first crossing.
 
 ## The Lantern's energy and calmer nights
 
@@ -864,6 +986,9 @@ node --test "test/*.test.js"
 
 Use the quoted glob: plain `node --test test/` fails on Node 24, and bare `node --test` would also run
 `test/helpers.js`. Tests call the real `citygen.js` functions.
+
+The Blender side: `test_building_kit.py`, `test_mid_buildings.py`, `test_well.py` and `linked_files_check.py` run in Blender
+(`-b --factory-startup --python-exit-code 1 --python test/<file>`), `test_hero_geom.py` in plain `python3`.
 
 ## Update the plan page
 

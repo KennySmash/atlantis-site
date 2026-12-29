@@ -8,7 +8,7 @@ import {
 import { HERO_FRAME_END, HERO_FRAME_START } from '#lib/city/heroCamera.js';
 import { WaterWorld } from '#lib/water/WaterWorld.js';
 
-const GLB_URL = '/city/hero.glb';
+const PACKAGES_URL = '/city/hero_packages.json';
 const PROPS_URL = '/city/hero_props.json';
 const WELL_TEXT_NODE = 'Text';
 
@@ -69,7 +69,7 @@ export class HomeScene implements CityRig {
 	}
 
 	async load(): Promise<void> {
-		await this.city.load(GLB_URL, PROPS_URL);
+		await this.city.load(PACKAGES_URL, PROPS_URL);
 		const props = this.city.props;
 		const root = this.city.root;
 		if (this.destroyed || !props || !root) return;

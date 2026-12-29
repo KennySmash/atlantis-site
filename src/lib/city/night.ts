@@ -39,10 +39,18 @@ export const NIGHT_GLOW_SCALE = 0.6;
  * calmer warm light rather than maxed-out rectangles.
  */
 export const NIGHT_WINDOW_SCALE = 0.3;
+/**
+ * The street lamps' heads: small, many and near, so they take less than the rest or they outshine the Lantern.
+ */
+export const NIGHT_LAMP_SCALE = 0.34;
+const NIGHT_LAMP_MATERIALS: ReadonlySet<string> = new Set(['NIGHT_Lamp', 'NIGHT_Festoon']);
 /** Night-list materials that are lit windows (scaled by NIGHT_WINDOW_SCALE). */
 export const NIGHT_WINDOW_MATERIALS: ReadonlySet<string> = new Set([
 	'NIGHT_MAT_AP_Void',
-	'NIGHT_MAT_AP_Clerestory'
+	'NIGHT_MAT_AP_Clerestory',
+	'NIGHT_MAT_BK_WinWarm',
+	'NIGHT_MAT_BK_Room',
+	'NIGHT_FarBlocks'
 ]);
 
 export const DAY_MIX: Readonly<ModeMix> = {
@@ -91,13 +99,15 @@ export function nightEmissive(material: THREE.Material): [number, number, number
 
 /**
  * Night glow level at mix t: mixMode(t).emissive times NIGHT_GLOW_SCALE, or
- * times NIGHT_WINDOW_SCALE for a lit-window material name.
+ * times NIGHT_WINDOW_SCALE for a lit-window material name or NIGHT_LAMP_SCALE for a street lamp's.
  */
 export function nightGlow(t: number, materialName?: string): number {
 	const scale =
 		materialName !== undefined && NIGHT_WINDOW_MATERIALS.has(materialName)
 			? NIGHT_WINDOW_SCALE
-			: NIGHT_GLOW_SCALE;
+			: materialName !== undefined && NIGHT_LAMP_MATERIALS.has(materialName)
+				? NIGHT_LAMP_SCALE
+				: NIGHT_GLOW_SCALE;
 	return mixMode(t).emissive * scale;
 }
 

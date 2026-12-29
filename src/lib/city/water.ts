@@ -34,9 +34,9 @@ const WATER_FRESNEL_NIGHT_DIM = 0.85;
  * light's mirrored position). The error is tolerated more along the vertical
  * plane through the eye and the light, so each light leaves a streak.
  */
-const GLINT_ACROSS = 0.012;
-const GLINT_ALONG = 0.05;
-const GLINT_GAIN = 0.3;
+const GLINT_ACROSS = 0.03;
+const GLINT_ALONG = 0.09;
+const GLINT_GAIN = 0.05;
 
 export type WaterLight = {
 	position: Vec3;
@@ -162,7 +162,8 @@ export function makeWaterMaterial(base: THREE.MeshStandardMaterial): THREE.MeshS
 	m.userData[WATER_KEY] = uniforms;
 	m.onBeforeCompile = (shader) => {
 		Object.assign(shader.uniforms, uniforms);
-		shader.vertexShader = VERTEX_HEAD + shader.vertexShader.replace('#include <project_vertex>', VERTEX_BODY);
+		shader.vertexShader =
+			VERTEX_HEAD + shader.vertexShader.replace('#include <project_vertex>', VERTEX_BODY);
 		shader.fragmentShader =
 			FRAGMENT_HEAD +
 			shader.fragmentShader
@@ -207,7 +208,11 @@ export function setWaterLights(material: THREE.Material, lights: readonly WaterL
 }
 
 /** The `n` lights nearest `origin`, nearest first, never more than MAX_WATER_LIGHTS. */
-export function nearestLights<T extends { position: Vec3 }>(points: readonly T[], origin: Vec3, n: number): T[] {
+export function nearestLights<T extends { position: Vec3 }>(
+	points: readonly T[],
+	origin: Vec3,
+	n: number
+): T[] {
 	const d2 = (p: Vec3): number =>
 		(p[0] - origin[0]) ** 2 + (p[1] - origin[1]) ** 2 + (p[2] - origin[2]) ** 2;
 	return points

@@ -2,25 +2,22 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
-	MINIBOT_DODGE_FAR,
-	MINIBOT_DODGE_R,
+	MINIBOT_APART,
 	MINIBOT_HEIGHT,
-	MINIBOT_LANE_MAX,
-	MINIBOT_SPREAD,
+	MINIBOT_KERB,
 	MINIBOT_TALK_HEIGHT,
 	MINIBOT_WALK_RANGE,
 	bakeVariant,
 	canMakeMinibots,
 	boneRows,
 	createMinibots,
-	dodgeOffset,
+	kerbPaths,
 	minibotPose,
-	pathPlace,
 	planMinibots,
 	skinBaked,
 	texelAt
 } from './minibots.ts';
-import { walkerPose, type ConvoMember, type Walker } from './people.ts';
+import type { ConvoMember } from './people.ts';
 import type { RobotMeta } from './robot.ts';
 import type { Vec3 } from './props.ts';
 
@@ -37,16 +34,11 @@ const META: RobotMeta = {
 		{ name: 'ROBOT_V2', height: 3.9, walk_cycle_m: 3.5 }
 	]
 };
-const PATHS: Vec3[][] = [
-	[
-		[0, 0, 0],
-		[0, 0, -100]
-	],
-	[
-		[10, 0.6, 0],
-		[10, 0.6, -80]
-	]
-];
+/** Two pavements on each side of the avenue, as the export has them: the outer one is not for the bots. */
+const PATHS: Vec3[][] = [18.4, 20.5, -18.4, -20.5].map((x) => [
+	[x, 0.6, 0],
+	[x, 0.6, -600]
+]);
 const SLOTS: ConvoMember[] = [
 	{ variant: 0, scale: 1, position: [3, 0.2, -5], heading: 1 },
 	{ variant: 1, scale: 1, position: [-4, 0.2, -9], heading: -2 }
@@ -60,7 +52,7 @@ test('planMinibots: seeded walkers at a stride-matched walking pace, then one pe
 	assert.equal(walkers.length, 6);
 	assert.deepEqual(
 		walkers.map((b) => b.path),
-		[0, 1, 0, 1, 0, 1]
+		[0, 2, 0, 2, 0, 2]
 	);
 	for (const b of walkers) {
 		assert.ok(b.height >= MINIBOT_HEIGHT[0] && b.height <= MINIBOT_HEIGHT[1], `${b.height} m`);
@@ -69,11 +61,7 @@ test('planMinibots: seeded walkers at a stride-matched walking pace, then one pe
 		// The walk clip plays at its own rate: one loop of the scaled stride per walk_duration_s.
 		assert.ok(Math.abs(b.speed - (v.walk_cycle_m * b.scale) / META.walk_duration_s) < 1e-12);
 		assert.ok(b.speed > 0.8 && b.speed < 1.5, `${b.speed} m/s`);
-		assert.ok(Math.abs(b.offset) <= MINIBOT_SPREAD);
 	}
-	// Each path's bots spread over its there-and-back cycle, not bunched.
-	const s0 = walkers.filter((b) => b.path === 0).map((b) => b.s0);
-	assert.ok(Math.max(...s0) - Math.min(...s0) > 50, `${s0}`);
 	// Every variant and palette before any repeats.
 	assert.equal(new Set(a.slice(0, 3).map((b) => b.variant)).size, 3);
 	assert.equal(new Set(a.slice(0, 4).map((b) => b.palette)).size, 4);
@@ -89,102 +77,39 @@ test('planMinibots: seeded walkers at a stride-matched walking pace, then one pe
 	assert.equal(planMinibots([], 6, SLOTS, META).length, 2);
 });
 
-test('minibotPose: on its path like a person, offset to its right; standing bots stay put', () => {
-	const [b] = planMinibots(PATHS, 1, [], META);
-	const t = 7;
-	const { position, heading } = walkerPose(PATHS[0], b.s0 + b.speed * t);
-	const p = minibotPose(PATHS, b, t);
-	assert.equal(p.heading, heading);
-	assert.ok(Math.abs(p.position[0] - (position[0] + b.offset * Math.cos(heading))) < 1e-9);
-	assert.ok(Math.abs(p.position[2] - (position[2] - b.offset * Math.sin(heading))) < 1e-9);
+test('kerbPaths: the pavement nearest the road on each side', () => {
+	assert.deepEqual(kerbPaths(PATHS), [0, 2]);
+	assert.deepEqual(kerbPaths([PATHS[1]]), [0]);
+	assert.deepEqual(kerbPaths([]), []);
+});
+
+test('walking minibots never bunch: each keeps its own stretch of kerb, on the road side, and turns round smoothly', () => {
+	for (const count of [4, 6]) {
+		const bots = planMinibots(PATHS, count, SLOTS, META);
+		const walkers = bots.filter((b) => b.kind === 'walk');
+		let last = walkers.map((b) => minibotPose(PATHS, b, 0));
+		for (let t = 0.1; t < 400; t += 0.1) {
+			const now = walkers.map((b) => minibotPose(PATHS, b, t));
+			now.forEach(({ position: [x, , z], heading }, i) => {
+				assert.ok(Math.abs(Math.abs(x) - (18.4 - MINIBOT_KERB)) < 1e-9, `x ${x}`);
+				assert.ok(z <= 1e-9 && -z <= MINIBOT_WALK_RANGE, `z ${z}`);
+				for (const { position: p } of now.slice(i + 1))
+					assert.ok(Math.hypot(p[0] - x, p[2] - z) >= MINIBOT_APART - 1e-9, `t ${t}`);
+				const turn = heading - last[i].heading;
+				assert.ok(Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) < 0.45, `turns ${turn}`);
+				// Facing the way it goes, but at the turn.
+				const dz = z - last[i].position[2];
+				if (Math.abs(Math.cos(heading)) > 0.999) assert.ok(Math.cos(heading) * dz > 0, `t ${t}`);
+			});
+			last = now;
+		}
+	}
+	// Standing ones stay put.
 	const [s] = planMinibots(PATHS, 0, SLOTS, META);
 	assert.deepEqual(minibotPose(PATHS, s, 99), {
 		position: SLOTS[0].position,
 		heading: SLOTS[0].heading
 	});
-});
-
-test('a walker on a long path paces its first MINIBOT_WALK_RANGE m, there and back, facing its way', () => {
-	const long: Vec3[][] = [
-		[
-			[0, 0, 0],
-			[0, 0, -600]
-		]
-	];
-	const bots = planMinibots(long, 3, [], META);
-	for (const b of bots) {
-		assert.equal(b.range, MINIBOT_WALK_RANGE);
-		assert.ok(b.s0 >= 0 && b.s0 < 2 * MINIBOT_WALK_RANGE, `${b.s0}`);
-		let back = 0;
-		for (let t = 0; t < 600; t += 0.5) {
-			const p = minibotPose(long, b, t);
-			const q = minibotPose(long, b, t + 0.5);
-			assert.ok(-p.position[2] <= MINIBOT_WALK_RANGE + 1, `t ${t}: ${p.position[2]}`);
-			// Facing the way it moves (but at the turn).
-			const dz = q.position[2] - p.position[2];
-			if (Math.abs(dz) > 0.3) assert.ok(Math.cos(p.heading) * dz > 0, `t ${t}`);
-			if (Math.cos(p.heading) > 0) back++;
-		}
-		assert.ok(back > 300 && back < 900, `${back} half-steps back`);
-	}
-	// A short path is walked whole.
-	assert.ok(planMinibots(PATHS, 2, [], META).every((b, k) => b.range === [100, 80][k]));
-});
-
-test('pathPlace: ping-pong on an open path (back on the way back), wrapping on a loop', () => {
-	assert.deepEqual(pathPlace(PATHS[0], 100, 30), { along: 30, back: false });
-	assert.deepEqual(pathPlace(PATHS[0], 100, 130), { along: 70, back: true });
-	assert.deepEqual(pathPlace(PATHS[0], 100, -30), { along: 30, back: true });
-	const loop: Vec3[] = [
-		[0, 0, 0],
-		[10, 0, 0],
-		[10, 0, 10],
-		[0, 0, 0]
-	];
-	const len = 20 + Math.hypot(10, 10);
-	const p = pathPlace(loop, len, len + 5);
-	assert.ok(Math.abs(p.along - 5) < 1e-9 && !p.back);
-});
-
-/** A person on path 0 at s0, standing still (speed 0), `offset` to its right. */
-const person = (s0: number, offset: number): Walker => ({
-	path: 0,
-	s0,
-	speed: 0,
-	direction: 1,
-	offset,
-	scale: 1,
-	color: 0,
-	variant: 0
-});
-
-test('dodgeOffset: steps aside from a person close by, eased in along the path, within the lane', () => {
-	const [b] = planMinibots(PATHS, 1, [], META);
-	const bot = { ...b, s0: 10, speed: 1, offset: 0.1 };
-	// Nobody near: its own offset.
-	assert.equal(dodgeOffset(PATHS, bot, [person(60, 0.1)], 0), 0.1);
-	// Someone right there, a little to its left: it steps right, to MINIBOT_DODGE_R from them.
-	const near = dodgeOffset(PATHS, bot, [person(10, 0)], 0);
-	assert.ok(Math.abs(near - MINIBOT_DODGE_R) < 1e-9, `${near}`);
-	// Eases in: half way out it steps less; past MINIBOT_DODGE_FAR not at all.
-	const mid = dodgeOffset(PATHS, bot, [person(10 + (1 + MINIBOT_DODGE_FAR) / 2, 0)], 0);
-	assert.ok(mid > 0.1 && mid < near, `${mid}`);
-	assert.equal(dodgeOffset(PATHS, bot, [person(10 + MINIBOT_DODGE_FAR + 0.1, 0)], 0), 0.1);
-	// Squeezed from both sides: it stays within the lane.
-	const crowd = [person(10, -0.3), person(10.2, -0.5), person(9.8, -0.1)];
-	assert.ok(Math.abs(dodgeOffset(PATHS, bot, crowd, 0)) <= MINIBOT_LANE_MAX + 1e-12);
-	// On the way back the path's sides swap, and so does its right: the same step aside, mirrored.
-	const back = { ...bot, s0: 190 };
-	const p = person(190, 0);
-	assert.ok(Math.abs(dodgeOffset(PATHS, back, [p], 0) - MINIBOT_DODGE_R) < 1e-9);
-	// Smooth in time as a person walks past.
-	const passer = { ...person(0, 0.2), speed: 1.3 };
-	let prev = dodgeOffset(PATHS, bot, [passer], 0);
-	for (let t = 0.02; t < 20; t += 0.02) {
-		const o = dodgeOffset(PATHS, bot, [passer], t);
-		assert.ok(Math.abs(o - prev) < 0.05, `t ${t}: ${prev} -> ${o}`);
-		prev = o;
-	}
 });
 
 test('texelAt wraps rows', () => {
@@ -305,6 +230,9 @@ test('createMinibots: one instanced mesh for all, posed per bot from the clock, 
 	bots.update(4);
 	assert.notEqual(JSON.stringify(bots.state()), a, 'walkers move on');
 	assert.deepEqual(bots.state()[4].position, SLOTS[0].position);
+	const [first] = bots.passers(4);
+	assert.equal(bots.passers(4).length, 4);
+	assert.ok(Math.abs(-first.along - bots.state()[0].position[2]) < 1e-9);
 	bots.setNight(1);
 	assert.ok((bots.mesh.material as THREE.MeshStandardMaterial).emissiveIntensity > 0);
 	bots.dispose();

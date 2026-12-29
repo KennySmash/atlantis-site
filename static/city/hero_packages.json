@@ -1,0 +1,38 @@
+{
+	"well": [
+		{
+			"url": "/city/hero-well.glb",
+			"bytes": 703144
+		}
+	],
+	"core": [
+		{
+			"url": "/city/hero-core.glb",
+			"bytes": 1830744
+		}
+	],
+	"skyline": [
+		{
+			"url": "/city/hero-skyline.glb",
+			"bytes": 478988
+		}
+	],
+	"traffic": [
+		{
+			"url": "/city/hero-traffic.glb",
+			"bytes": 19880
+		}
+	],
+	"avenue": [
+		{
+			"url": "/city/hero-avenue.glb",
+			"bytes": 4346880
+		}
+	],
+	"people": [
+		{
+			"url": "/city/robot.glb",
+			"bytes": 716320
+		}
+	]
+}

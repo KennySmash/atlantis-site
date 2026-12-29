@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width,initial-scale=1" />
+		<title>Atlantis People Lab</title>
+		<meta
+			name="claude:search"
+			content="A 3D lab for the people of Atlantis: eight characters in the style of early console games, made from four shared low-poly bodies and a small painted texture each. Look them over standing, walking, talking or sitting, by day or night, see the bare bodies, or deal a crowd of 24. Mark each one keep, change or drop and leave notes, which are saved. A character line-up and design review tool."
+		/>
+		<link
+			rel="stylesheet"
+			href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap"
+		/>
+		<style>
+			:root {
+				color-scheme: light;
+				--bg: #e9edf0;
+				--card: #f6f8f9;
+				--ink: #16202a;
+				--soft: #53606c;
+				--line: #d2d9df;
+				--accent: #0b7680;
+				--on: #fff;
+			}
+			@media (prefers-color-scheme: dark) {
+				:root:not([data-theme='light']) {
+					color-scheme: dark;
+					--bg: #0e1317;
+					--card: #151c22;
+					--ink: #e2e8ec;
+					--soft: #9aa7b2;
+					--line: #2b3842;
+					--accent: #40c4cf;
+					--on: #062a2e;
+				}
+			}
+			:root[data-theme='dark'] {
+				color-scheme: dark;
+				--bg: #0e1317;
+				--card: #151c22;
+				--ink: #e2e8ec;
+				--soft: #9aa7b2;
+				--line: #2b3842;
+				--accent: #40c4cf;
+				--on: #062a2e;
+			}
+			* {
+				box-sizing: border-box;
+				min-width: 0;
+			}
+			[hidden] {
+				display: none !important;
+			}
+			body {
+				margin: 0;
+				padding: 14px max(16px, env(safe-area-inset-right, 0px)) 28px
+					max(16px, env(safe-area-inset-left, 0px));
+				background: var(--bg);
+				color: var(--ink);
+				font:
+					15px/1.5 'Instrument Sans',
+					'Segoe UI',
+					system-ui,
+					sans-serif;
+			}
+			h1,
+			h2,
+			h3,
+			p {
+				margin: 0;
+			}
+			h1 {
+				font-size: 21px;
+				font-weight: 600;
+			}
+			h2 {
+				font-size: 18px;
+				font-weight: 600;
+			}
+			h3 {
+				font-size: 14px;
+				font-weight: 600;
+			}
+			header {
+				margin-bottom: 12px;
+			}
+			header p,
+			.soft {
+				color: var(--soft);
+				font-size: 14px;
+			}
+			main {
+				display: grid;
+				grid-template-columns: minmax(0, 1fr) 360px;
+				gap: 16px;
+				align-items: start;
+			}
+			.bar {
+				display: flex;
+				flex-wrap: wrap;
+				gap: 8px;
+				margin-bottom: 8px;
+			}
+			.seg {
+				display: inline-flex;
+				border: 1px solid var(--line);
+				border-radius: 6px;
+				overflow: hidden;
+			}
+			button {
+				font: 500 14px/1 inherit;
+				font-family: inherit;
+				min-height: 40px;
+				padding: 0 13px;
+				border: 1px solid var(--line);
+				border-radius: 6px;
+				background: var(--card);
+				color: var(--ink);
+				cursor: pointer;
+			}
+			.seg button {
+				border: 0;
+				border-radius: 0;
+			}
+			.seg button + button {
+				border-left: 1px solid var(--line);
+			}
+			button[aria-pressed='true'] {
+				background: var(--ink);
+				color: var(--bg);
+			}
+			button:focus-visible,
+			textarea:focus-visible,
+			#view:focus-visible {
+				outline: 2px solid var(--accent);
+				outline-offset: 2px;
+			}
+			.seg button:focus-visible {
+				outline-offset: -3px;
+			}
+			#view {
+				position: relative;
+				height: min(74vh, 760px);
+				min-height: 380px;
+				border-radius: 6px;
+				overflow: hidden;
+				background: #9cc3e0;
+				touch-action: pan-y;
+				cursor: grab;
+				user-select: none;
+				-webkit-user-select: none;
+			}
+			#view canvas {
+				position: absolute;
+				inset: 0;
+				width: 100%;
+				height: 100%;
+				display: block;
+			}
+			#hint {
+				position: absolute;
+				left: 10px;
+				bottom: 10px;
+				padding: 5px 9px;
+				border-radius: 5px;
+				background: #fffd;
+				color: #16202a;
+				font-size: 13px;
+				pointer-events: none;
+			}
+			#fail {
+				position: absolute;
+				inset: 0;
+				display: grid;
+				place-items: center;
+				padding: 20px;
+				color: #16202a;
+				text-align: center;
+			}
+			aside {
+				display: grid;
+				gap: 12px;
+			}
+			.card {
+				background: var(--card);
+				border: 1px solid var(--line);
+				border-radius: 6px;
+				padding: 12px;
+				display: grid;
+				gap: 10px;
+			}
+			#list {
+				display: grid;
+				grid-template-columns: 1fr 1fr;
+				gap: 4px;
+			}
+			#list button {
+				display: grid;
+				grid-template-columns: 22px minmax(0, 1fr) auto;
+				gap: 8px;
+				align-items: center;
+				text-align: left;
+				padding: 6px 8px;
+				border-color: transparent;
+				background: none;
+				color: var(--ink);
+				line-height: 1.2;
+			}
+			#list button[aria-pressed='true'] {
+				border-color: var(--accent);
+				background: var(--bg);
+			}
+			.sw {
+				width: 22px;
+				height: 28px;
+				border-radius: 4px;
+				overflow: hidden;
+				display: grid;
+				grid-template-rows: 3fr 3fr 1fr;
+			}
+			.mark {
+				font-size: 13px;
+				color: var(--soft);
+			}
+			textarea {
+				width: 100%;
+				min-height: 64px;
+				padding: 8px 10px;
+				border: 1px solid var(--line);
+				border-radius: 6px;
+				background: var(--bg);
+				color: var(--ink);
+				font: 16px/1.4 inherit;
+				font-family: inherit;
+				resize: vertical;
+			}
+			label {
+				display: grid;
+				gap: 5px;
+				font-weight: 500;
+				font-size: 14px;
+			}
+			#verdict {
+				display: grid;
+				grid-template-columns: repeat(3, 1fr);
+			}
+			#sheet {
+				width: 100%;
+				image-rendering: pixelated;
+				border-radius: 4px;
+				background: repeating-conic-gradient(#8884 0 25%, #0000 0 50%) 0 0/16px 16px;
+			}
+			#saved {
+				min-height: 21px;
+			}
+			@media (max-width: 900px) {
+				main {
+					grid-template-columns: minmax(0, 1fr);
+				}
+				#view {
+					height: 62vh;
+				}
+			}
+		</style>
+	</head>
+	<body>
+		<header>
+			<h1>Atlantis People Lab</h1>
+			<p>
+				Ninth pass: everyone in the crowd now mixes a walk of their own, and no gesture is made the
+				same way twice.
+			</p>
+		</header>
+		<main>
+			<section aria-label="3D view">
+				<div class="bar">
+					<div class="seg" role="group" aria-label="View" data-set="view">
+						<button value="lineup">Line-up</button><button value="study">Close up</button
+						><button value="bodies">Bodies</button><button value="crowd">Crowd</button>
+					</div>
+					<div class="seg" role="group" aria-label="What they do" data-set="doing">
+						<button value="stand">Stand</button><button value="walk">Walk</button
+						><button value="talk">Talk</button><button value="sit">Sit</button>
+					</div>
+					<div class="seg" role="group" aria-label="Time of day" data-set="night">
+						<button value="">Day</button><button value="1">Night</button>
+					</div>
+					<button id="own" hidden>Their own</button><button id="way" hidden>Try another walk</button
+					><button id="far">City size</button><button id="spin">Turn</button
+					><button id="pause">Pause</button><button id="reframe">Reset view</button
+					><button id="deal" hidden>New crowd</button>
+				</div>
+				<div
+					id="view"
+					tabindex="0"
+					role="application"
+					aria-label="3D view. Arrow keys turn the view, plus and minus zoom."
+				>
+					<canvas></canvas>
+					<div id="hint">Drag to look round, click someone to pick them</div>
+					<div id="fail" hidden>This browser can't show 3D, so the people can't be drawn here.</div>
+				</div>
+			</section>
+			<aside>
+				<section class="card" aria-label="The eight"><div id="list"></div></section>
+				<section class="card" aria-labelledby="who">
+					<div>
+						<h2 id="who"></h2>
+						<p id="about"></p>
+						<p class="soft" id="facts"></p>
+					</div>
+					<div class="seg" id="verdict" role="group" aria-label="Your pick">
+						<button value="keep">Keep</button><button value="change">Change</button
+						><button value="drop">Drop</button>
+					</div>
+					<label for="note"
+						><span>What would you change?</span><textarea id="note" maxlength="2000"></textarea>
+					</label>
+				</section>
+				<section class="card" aria-labelledby="sheetH">
+					<h3 id="sheetH">Their texture, 256 pixels square</h3>
+					<canvas
+						id="sheet"
+						width="256"
+						height="256"
+						role="img"
+						aria-label="The painted texture of the chosen person"
+					></canvas>
+					<p class="soft" id="tris"></p>
+				</section>
+				<section class="card">
+					<label for="overall"
+						><span>The look overall</span><textarea id="overall" maxlength="4000"></textarea>
+					</label>
+					<p class="soft" id="saved" role="status">Loading your picks…</p>
+					<button id="copy" hidden>Copy my picks</button>
+				</section>
+			</aside>
+		</main>
+		<script type="module" src="./main.ts"></script>
+	</body>
+</html>

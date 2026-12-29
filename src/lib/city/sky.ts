@@ -8,19 +8,24 @@ import * as THREE from 'three';
 /** Cloud drift, in cloud-plane units per second (x, z in glTF space). */
 export const SKY_WIND: [number, number] = [0.012, 0.005];
 /** Cloud cover threshold: fbm values above the low edge start to form cloud. */
-export const SKY_CLOUD_COVER: [number, number] = [0.48, 0.78];
+export const SKY_CLOUD_COVER: [number, number] = [0.52, 0.74];
 /** Scale of the cloud pattern on its plane (higher = smaller clouds). */
 export const SKY_CLOUD_SCALE = 1.6;
 /**
  * Where setSkyMoon() puts the moon for the shot: this many degrees left of the
- * city direction and above the horizon, inside the avenue view's sky (frame 1).
+ * city direction and above the horizon, inside the avenue view's sky (frame 1):
+ * just right of the Lantern, in the clear sky under the airships' path.
  */
-export const SKY_MOON_AZIMUTH_DEG = 8;
-export const SKY_MOON_ELEVATION_DEG = 17;
+export const SKY_MOON_AZIMUTH_DEG = -4.4;
+export const SKY_MOON_ELEVATION_DEG = 14.4;
+/** The moon's radius in the sky (degrees); the real one's is 0.26. */
+export const SKY_MOON_RADIUS_DEG = 0.95;
+/** The moon's face: a stylised CC0 photograph (concept-assets/city/moon/README.md). */
+export const SKY_MOON_URL = '/city/moon.webp';
 
 /** Day palette (linear RGB). */
-const DAY_ZENITH = new THREE.Color(0.06, 0.2, 0.62);
-const DAY_HORIZON = new THREE.Color(0.55, 0.72, 0.92);
+const DAY_ZENITH = new THREE.Color(0.012, 0.115, 0.56);
+const DAY_HORIZON = new THREE.Color(0.3, 0.62, 1.12);
 const DAY_CLOUD = new THREE.Color(1.0, 0.98, 0.95);
 const SUN_COLOR = new THREE.Color(1.0, 0.9, 0.72);
 /** Night palette (linear RGB). */
@@ -45,6 +50,8 @@ uniform float uTime;
 uniform float uNight;
 uniform vec3 uSunDir;
 uniform vec3 uMoonDir;
+uniform sampler2D uMoonMap;
+uniform float uMoonSize;
 uniform vec3 uCityDir;
 uniform vec2 uWind;
 uniform vec2 uCloudCover;
@@ -88,6 +95,22 @@ float fbm(vec2 p) {
 	return v;
 }
 
+// Small round stars, one at most per cell. The projection keeps circles round over the whole dome.
+vec3 stars(vec3 d) {
+	vec2 q = d.xz / (1.0 + max(d.y, 0.0)) * 95.0;
+	float px = 0.6 * length(fwidth(q));
+	vec2 cell = floor(q);
+	float pick = hash12(cell + 3.0);
+	if (pick > 0.085) return vec3(0.0);
+	float size = pow(hash12(cell + 41.0), 5.0);
+	vec2 at = 0.25 + 0.5 * vec2(hash12(cell + 11.0), hash12(cell + 23.0));
+	float r = px * mix(0.75, 1.5, size);
+	float far = length(q - cell - at) / r;
+	float twinkle = 0.85 + 0.15 * sin(uTime * 1.3 + pick * 900.0);
+	vec3 tint = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.9, 0.76), hash12(cell + 57.0));
+	return tint * exp(-far * far) * mix(0.16, 0.95, size) * twinkle;
+}
+
 void main() {
 	vec3 d = normalize(vDir);
 	float h = d.y;
@@ -103,26 +126,32 @@ void main() {
 
 	// Stars and moon (night only), faded out toward the horizon haze.
 	float aboveHaze = smoothstep(0.02, 0.2, h);
-	vec3 cell = floor(d * 420.0);
-	float star = step(0.9975, hash13(cell));
-	float twinkle = 0.6 + 0.4 * sin(uTime * 2.0 + hash13(cell + 7.0) * 6.2831);
-	col += uNight * aboveHaze * star * twinkle * vec3(1.6);
 	float m = dot(d, uMoonDir);
-	col += uNight * uMoonColor * (3.0 * smoothstep(0.99955, 0.9997, m) + 0.08 * pow(max(m, 0.0), 30.0));
+	vec3 side = normalize(cross(uMoonDir, vec3(0.0, 1.0, 0.0)));
+	vec2 face = vec2(dot(d, side), dot(d, cross(side, uMoonDir))) / uMoonSize;
+	float edge = length(face);
+	float fe = fwidth(edge);
+	float moon = m > 0.0 ? 1.0 - smoothstep(1.0 - max(fe, 0.05), 1.0 + fe, edge) : 0.0;
+	vec3 moonFace = uMoonColor * texture2D(uMoonMap, face * 0.5 + 0.5).r * (1.0 - 0.22 * pow(min(edge, 1.0), 4.0));
+	float halo = m > 0.0 ? 0.1 * exp(-0.55 * edge) + 0.028 * exp(-0.12 * edge) : 0.0;
+	col += uNight * (aboveHaze * stars(d) * (1.0 - moon) + uMoonColor * halo * (1.0 - moon));
+	col = mix(col, moonFace, moon * uNight);
 
 	// Clouds on a flat layer above the camera, drifting along uWind.
 	if (h > 0.0) {
 		vec2 uv = d.xz / (h + 0.12) * uCloudScale + uWind * uTime;
 		float c = fbm(uv);
-		float cover = smoothstep(uCloudCover.x, uCloudCover.y, c) * smoothstep(0.0, 0.15, h);
+		// The sky stays clear round the Lantern, so its outline reads.
+		float clear = smoothstep(0.93, 0.995, dot(normalize(d.xz + 1e-5), normalize(uCityDir.xz + 1e-5)));
+		float cover = smoothstep(uCloudCover.x, uCloudCover.y, c - 0.16 * clear) * smoothstep(0.0, 0.15, h);
 		float lit = 0.85 + 0.15 * s;
-		vec3 dayCloud = uDayCloud * lit * mix(1.0, 0.82, smoothstep(0.6, 0.95, c));
+		vec3 dayCloud = uDayCloud * lit * mix(vec3(1.0), vec3(0.74, 0.82, 0.93), smoothstep(0.6, 0.95, c));
 		// Night: dark undersides lit warm by the city, strongest low toward the city.
 		vec2 horiz = normalize(d.xz + 1e-5);
 		float toward = 0.5 + 0.5 * dot(horiz, normalize(uCityDir.xz + 1e-5));
 		float glow = pow(1.0 - h, 4.0) * toward * toward;
 		vec3 nightCloud = uNightCloud + uCityGlow * 0.18 * glow;
-		col = mix(col, mix(dayCloud, nightCloud, uNight), cover * 0.92);
+		col = mix(col, mix(dayCloud, nightCloud, uNight), cover * mix(0.92, 0.8, uNight));
 	}
 
 	// Below the horizon: a soft haze rather than a hard edge.
@@ -139,6 +168,7 @@ export type SkyUniforms = {
 	uNight: THREE.IUniform<number>;
 	uSunDir: THREE.IUniform<THREE.Vector3>;
 	uMoonDir: THREE.IUniform<THREE.Vector3>;
+	uMoonMap: THREE.IUniform<THREE.Texture>;
 	uCityDir: THREE.IUniform<THREE.Vector3>;
 	uWind: THREE.IUniform<THREE.Vector2>;
 	uCloudCover: THREE.IUniform<THREE.Vector2>;
@@ -173,11 +203,16 @@ export function createSky(
 	cityDir = new THREE.Vector3(0, 0, -1)
 ): Sky {
 	const sun = sunDir.clone().normalize();
+	// A plain disc until the picture is there.
+	const blank = new THREE.DataTexture(new Uint8Array([210, 210, 210, 255]), 1, 1);
+	blank.needsUpdate = true;
 	const uniforms: SkyUniforms = {
 		uTime: { value: 0 },
 		uNight: { value: 0 },
 		uSunDir: { value: sun },
 		uMoonDir: { value: moonFrom(sun) },
+		uMoonMap: { value: blank },
+		uMoonSize: { value: Math.sin(THREE.MathUtils.degToRad(SKY_MOON_RADIUS_DEG)) },
 		uCityDir: { value: cityDir.clone().normalize() },
 		uWind: { value: new THREE.Vector2(...SKY_WIND) },
 		uCloudCover: { value: new THREE.Vector2(...SKY_CLOUD_COVER) },
@@ -192,6 +227,19 @@ export function createSky(
 		uCityGlow: { value: CITY_GLOW },
 		uMoonColor: { value: MOON_COLOR }
 	};
+
+	let disposed = false;
+	if (typeof document !== 'undefined')
+		new THREE.TextureLoader().load(
+			SKY_MOON_URL,
+			(map) => {
+				if (disposed) return map.dispose();
+				map.colorSpace = THREE.SRGBColorSpace;
+				uniforms.uMoonMap.value = map;
+			},
+			undefined,
+			() => console.warn(`City hero: no moon picture at ${SKY_MOON_URL}`)
+		);
 
 	const geometry = new THREE.SphereGeometry(1, 48, 24);
 	const material = new THREE.ShaderMaterial({
@@ -223,6 +271,9 @@ export function createSky(
 		},
 		cloneMesh: makeMesh,
 		dispose() {
+			disposed = true;
+			blank.dispose();
+			uniforms.uMoonMap.value.dispose();
 			geometry.dispose();
 			material.dispose();
 		}
@@ -237,7 +288,9 @@ export function createSky(
 export function setSkyMoon(sky: Sky, cityDir: THREE.Vector3): void {
 	const flat = new THREE.Vector3(cityDir.x, 0, cityDir.z);
 	if (flat.lengthSq() < 1e-6) flat.set(0, 0, -1);
-	flat.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(SKY_MOON_AZIMUTH_DEG));
+	flat
+		.normalize()
+		.applyAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(SKY_MOON_AZIMUTH_DEG));
 	const el = THREE.MathUtils.degToRad(SKY_MOON_ELEVATION_DEG);
 	sky.uniforms.uMoonDir.value.set(flat.x * Math.cos(el), Math.sin(el), flat.z * Math.cos(el));
 }

@@ -9,7 +9,9 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
+import hero_geom  # noqa: E402
 from hero_geom import (  # noqa: E402
+    far_class, plant_kind,
     MIN_ASPECT,
     aabb_in_frustum,
     arc_lengths,
@@ -23,6 +25,7 @@ from hero_geom import (  # noqa: E402
     frustum_planes,
     gl_heading,
     lean_profile,
+    material_clashes,
     palette_class,
     palette_name,
     polyline_dist,
@@ -417,6 +420,58 @@ class PaletteTest(unittest.TestCase):
     def test_bad_name(self):
         with self.assertRaises(ValueError):
             palette_class("HERO_PAL_X1_Y2")
+
+
+class MaterialClashes(unittest.TestCase):
+    RED, BLUE = ((1.0, 0.0, 0.0), 0.5, 0.0), ((0.0, 0.0, 1.0), 0.5, 0.0)
+
+    def test_same_values_are_fine(self):
+        self.assertEqual(material_clashes([("M", "a.blend", self.RED), ("M", "b.blend", self.RED)]), [])
+
+    def test_different_values_name_both_files(self):
+        self.assertEqual(material_clashes([("M", "a.blend", self.RED), ("N", "a.blend", self.BLUE),
+                                           ("M", "b.blend", self.BLUE)]), [("M", "a.blend", "b.blend")])
+
+    def test_float_noise_is_not_a_clash(self):
+        near = ((1.0, 1e-7, 0.0), 0.5000001, 0.0)
+        self.assertEqual(material_clashes([("M", "a.blend", self.RED), ("M", "b.blend", near)]), [])
+
+
+class Plants(unittest.TestCase):
+    def test_kind(self):
+        for name, kind in (("KIT_Plant_civic_leaf", "civic"), ("KIT_Plant_shrub2_leaf", "shrub2"), ("KIT_PlantD_column", "col"),
+                           ("KIT_PlantD_sapling", "sap"), ("KIT_Plant_sap_trunk", "sap"), ("KIT_PlantI_L_01", None), ("Cube", None)):
+            self.assertEqual(plant_kind(name), kind, name)
+
+    def test_far_class(self):
+        self.assertEqual({far_class(r, m) for r in (0.1, 0.25, 0.5, 0.9) for m in (0, 0.9)}, {(0.2, 0.0), (0.7, 0.0), (0.4, 0.8)})
+
+
+class TowerColors(unittest.TestCase):
+    def test_neighbours_differ(self):
+        towers = {f"t{i}": ((i * 37 % 60 - 30) / 100, 2000 + i * 53 % 800) for i in range(60)}
+        got = hero_geom.tower_colors(towers)
+        self.assertEqual(got, hero_geom.tower_colors(dict(reversed(towers.items()))))     # whatever the order they come in
+        row = [got[n] for n in sorted(towers, key=lambda n: (*towers[n], n))]
+        self.assertTrue(all(a != b and a != c for a, b, c in zip(row, row[1:], row[2:])), row)
+        self.assertEqual(set(row), set(range(len(hero_geom.TOWER_COLORS))))
+
+    def test_the_ones_in_view_share_out_the_colours(self):
+        got = hero_geom.tower_colors({f"t{i}": ((i - 20) / 200, 2100) for i in range(41)})
+        self.assertGreaterEqual(len({got[f"t{i}"] for i in range(14, 27)}), 8)
+
+    def test_none_pale_beside_the_lantern(self):
+        got = hero_geom.tower_colors({f"t{i}": ((i - 20) / 600, 2100) for i in range(41)})
+        self.assertFalse(set(got.values()) & set(hero_geom.QUIET))
+
+
+class AimFrame(unittest.TestCase):
+    def test_same_ends_and_ahead_between(self):
+        self.assertEqual(hero_geom.aim_frame(1), 1)
+        self.assertEqual(hero_geom.aim_frame(250), 250)
+        got = [hero_geom.aim_frame(f) for f in range(1, 251)]
+        self.assertTrue(all(a < b for a, b in zip(got, got[1:])))
+        self.assertTrue(all(a <= f for f, a in enumerate(got, 1)))
 
 
 if __name__ == "__main__":

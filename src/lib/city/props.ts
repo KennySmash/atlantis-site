@@ -71,6 +71,22 @@ export type DroneSky = {
 	h: number[];
 };
 
+/** The hero avenue's paving, for the street light and the drawn setts; its axis is world x = 0. */
+export type Avenue = {
+	/** Metres from the axis to the pavements' outer edge. */
+	half_width: number;
+	/** World z of the two ends of the stretch paved with setts and slabs, [least, greatest]. */
+	paved: [number, number];
+	/** [z, y] of the paving along the axis, from the plaza (greatest z) towards the city. */
+	profile: [number, number][];
+};
+
+/**
+ * A shop's door or a side street on the avenue: the middle of its sill, in the front's plane, and how far (m) past
+ * it people are still seen.
+ */
+export type Door = { pos: Vec3; width: number; deep: number };
+
 export type HeroProps = {
 	version: number;
 	fps: number;
@@ -108,6 +124,10 @@ export type HeroProps = {
 	drone_spots?: DroneSpot[];
 	/** Sky heights the drones cruise above (version 2); absent in older exports. */
 	drone_sky?: DroneSky;
+	/** Doorways on the avenue's pavements; absent in older exports. */
+	doors?: Door[];
+	/** The avenue's paving; absent in older exports, which then get no street light. */
+	avenue?: Avenue;
 };
 
 /** Required keys, nested ones dotted. Checked on load so a stale export fails loudly. */

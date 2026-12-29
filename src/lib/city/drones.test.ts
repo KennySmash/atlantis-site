@@ -18,6 +18,7 @@ import {
 	DRONE_TETHER,
 	DRONE_TILT_MAX,
 	DRONE_WAITING_MAX,
+	DRONE_KICK_M,
 	LIVERY_PIECES,
 	createDrones,
 	droneGeometry,
@@ -31,6 +32,7 @@ import {
 	pickSpot,
 	planTrip,
 	rotorGeometry,
+	rotorTime,
 	skyHeight,
 	skyMaxAlong,
 	spotInView,
@@ -350,14 +352,14 @@ test('cruising, the nose points along the travel; speeding up, the drone leans f
 	}
 });
 
-test('droneGeometry: a quadcopter about 1.5 m across, skids DRONE_SKID_H below the origin', () => {
+test('droneGeometry: a quadcopter about 1.8 m across, skids DRONE_SKID_H below the origin', () => {
 	const g = droneGeometry();
 	g.computeBoundingBox();
 	const box = g.boundingBox!;
 	assert.ok(Math.abs(box.min.y + DRONE_SKID_H) < 1e-6, `skids ${box.min.y}`);
 	const size = box.getSize(new THREE.Vector3());
-	assert.ok(size.x > 1 && size.x < 1.6 && size.z > 1 && size.z < 1.6, `${size.x} x ${size.z}`);
-	assert.ok(g.getAttribute('position').count / 3 < 500, 'low poly');
+	assert.ok(size.x > 1.6 && size.x < 2 && size.z > 1.6 && size.z < 2, `${size.x} x ${size.z}`);
+	assert.ok(g.getAttribute('position').count / 3 < 1600, 'low poly');
 	assert.equal(g.getAttribute('color').itemSize, 3);
 	const r = rotorGeometry();
 	assert.equal(r.getAttribute('color').itemSize, 4);
@@ -365,24 +367,25 @@ test('droneGeometry: a quadcopter about 1.5 m across, skids DRONE_SKID_H below t
 	r.dispose();
 });
 
-test('createDrones: none without spots; four instanced meshes, lights only at night', () => {
+test('createDrones: none without spots; five instanced meshes and the pads, lights only at night', () => {
 	assert.equal(createDrones([], SKY, { shadows: true }), null);
 	assert.equal(createDrones(undefined, SKY, { shadows: true }), null);
 	const drones = createDrones(SPOTS, SKY, { shadows: true })!;
 	const meshes = drones.object.children as THREE.InstancedMesh[];
-	assert.equal(meshes.length, 4);
+	assert.equal(meshes.length, 6);
 	assert.ok(meshes.every((m) => m.isInstancedMesh));
-	const [bodies, rotors, parcels, lights] = meshes;
+	const [bodies, rotors, parcels, lights, beams] = meshes;
 	assert.equal(bodies.count, DRONE_COUNT);
 	assert.equal(rotors.count, 4 * DRONE_COUNT);
-	assert.equal(parcels.count, 2 * DRONE_COUNT + DRONE_WAITING_MAX);
-	assert.equal(lights.count, 3 * DRONE_COUNT);
+	assert.equal(parcels.count, 3 * DRONE_COUNT + DRONE_WAITING_MAX);
+	assert.equal(lights.count, 4 * DRONE_COUNT);
+	assert.equal(beams.count, DRONE_COUNT);
 	assert.ok(bodies.castShadow && parcels.castShadow && !rotors.castShadow);
-	assert.equal(lights.visible, false);
+	assert.ok(!lights.visible && !beams.visible);
 	drones.setNight(1);
-	assert.equal(lights.visible, true);
+	assert.ok(lights.visible && beams.visible);
 	drones.setNight(0);
-	assert.equal(lights.visible, false);
+	assert.ok(!lights.visible && !beams.visible);
 	drones.dispose();
 });
 
@@ -555,6 +558,27 @@ test('a pickup flies in empty, lowers its line to the parcel, hooks it, winches 
 	}
 });
 
+test('letting its parcel go, a drone bobs up; taking one, it dips', () => {
+	const bob = (tr: DroneTrip): number => {
+		const k = tr.segments.findIndex((s, i) => i > 0 && s.dropped !== tr.segments[i - 1].dropped);
+		const t = tr.start + tr.segments[k].t0;
+		return tripPose(tr, t + 0.3, SPOTS).position[1] - tripPose(tr, t, SPOTS).position[1];
+	};
+	for (let seed = 1; seed <= 10; seed++) {
+		assert.ok(bob(trip(seed)) > DRONE_KICK_M * 0.3, `seed ${seed}: up`);
+		assert.ok(bob(pickupTrip(seed, seed % 2, 0.3, 1)) < -DRONE_KICK_M * 0.3, `seed ${seed}: down`);
+	}
+});
+
+test('rotorTime winds the rotors up on the ground, then keeps scene time', () => {
+	const tr = Array.from({ length: 60 }, (_, k) => trip(k + 1)).find((x) => x.takeoff >= 0)!;
+	const end = tr.start + tr.segments[0].dur;
+	const rate = (t: number): number => (rotorTime(tr, t + 0.01) - rotorTime(tr, t)) / 0.01;
+	assert.ok(rate(tr.start) < 0.05 && rate(end - 0.02) > 0.9);
+	assert.ok(Math.abs(rotorTime(tr, end - 1e-6) - end) < 1e-3, 'no jump');
+	assert.equal(rotorTime(tr, end + 5), end + 5);
+});
+
 test('liveries: 8 to 12 companies, each mark on its own pieces, a row of the texture each', () => {
 	assert.ok(DRONE_LIVERIES.length >= 8 && DRONE_LIVERIES.length <= 12);
 	assert.equal(new Set(DRONE_LIVERIES.map((l) => l.name)).size, DRONE_LIVERIES.length);
@@ -689,5 +713,24 @@ test('parcels already lie about at the start, and a replay from the start is the
 	const a = JSON.stringify([drones.state(), drones.waiting()]);
 	for (let t = 0; t <= 200; t += 0.5) drones.update(t, 1, EYE, () => true);
 	assert.equal(JSON.stringify([drones.state(), drones.waiting()]), a);
+	drones.dispose();
+});
+
+test('thinned drones finish their trips and stay away; those kept fly on', () => {
+	const drones = createDrones(SPOTS, SKY, { shadows: false })!;
+	for (let t = 0; t < 30; t += 0.5) drones.update(t, 1);
+	drones.thin(0.4);
+	for (let t = 30; t < 400; t += 0.5) drones.update(t, 1);
+	let flew = false;
+	for (let t = 400; t < 600; t += 0.5) {
+		drones.update(t, 1);
+		const states = drones.state();
+		assert.ok(
+			states.slice(2).every((s) => !s.visible),
+			`t ${t}`
+		);
+		flew ||= states.slice(0, 2).some((s) => s.visible);
+	}
+	assert.ok(flew);
 	drones.dispose();
 });

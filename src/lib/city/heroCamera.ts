@@ -65,6 +65,20 @@ export function safeFrameFov(aspect: number, baseVFovDeg: number, safeHalfTan: n
 	return Math.max(baseVFovDeg, neededDeg);
 }
 
+/** The end view on an upright phone: its safe half-width (tan), narrower than the wide one's so that the Lantern stands
+ * tall, and how much further up it looks (degrees). */
+export const UPRIGHT_HALF_TAN = 0.195;
+export const UPRIGHT_TILT_DEG = 2;
+/** Upright from this aspect down, wide from that one up; blended between. */
+const UPRIGHT_ASPECTS: [number, number] = [0.7, 1];
+
+/** How far the end view is the upright one: 1 on a phone held upright, 0 on a square or wide screen. */
+export function uprightness(aspect: number): number {
+	const [tall, square] = UPRIGHT_ASPECTS;
+	const u = Math.min(1, Math.max(0, (square - aspect) / (square - tall)));
+	return u * u * (3 - 2 * u);
+}
+
 /**
  * Exponential approach of `current` toward `target` over `dt` seconds. Never
  * overshoots, and snaps onto the target once within `snap` (EASE_SNAP_FRAMES by
