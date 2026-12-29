@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import {
 	FADE_S,
 	NIGHT_GLOW_SCALE,
+	NIGHT_LAMP_SCALE,
 	NIGHT_WINDOW_SCALE,
 	fadeToward,
 	mixMode,
@@ -88,7 +89,8 @@ test('lit windows take the lower NIGHT_WINDOW_SCALE; other glows the shared scal
 	near(nightGlow(1, 'NIGHT_MAT_AP_Void'), 0.3);
 	near(nightGlow(1, 'NIGHT_MAT_AP_Clerestory'), 0.3);
 	near(nightGlow(0.5, 'NIGHT_MAT_AP_Void'), 0.15);
-	near(nightGlow(1, 'NIGHT_Lamp'), 0.6);
+	near(nightGlow(1, 'NIGHT_Lamp'), NIGHT_LAMP_SCALE);
+	assert.ok(NIGHT_LAMP_SCALE < NIGHT_GLOW_SCALE, 'the lamps stay calmer than the Lantern');
 	near(nightGlow(1, 'NIGHT_WellRing'), 0.6);
 	assert.equal(nightGlow(0, 'NIGHT_MAT_AP_Void'), 0);
 });

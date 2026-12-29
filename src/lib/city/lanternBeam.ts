@@ -13,6 +13,7 @@
 // inside it. The energy draws after it, additively, so it reads through the glow.
 
 import * as THREE from 'three';
+import { CUT_AWAY } from './occluder.ts';
 import type { HeroProps, Vec3 } from './props.ts';
 
 /** The Lantern's heart material (the export maps MAT_AP_Cyan / MAT_AP_Glow there; night_nodes restricts it to the Lantern). */
@@ -116,7 +117,46 @@ export function prepareHeartMaterial(material: THREE.Material): void {
 	material.opacity = LANTERN_HEART_OPACITY;
 	material.side = THREE.DoubleSide;
 	material.depthWrite = false;
+	// Glass lit from its core: deep teal where it turns away, bright cyan towards the middle, a narrow white-hot line
+	// down it, a little brighter at the foot. Painted rather than lit, so it holds its colour against a pale sky.
+	material.onBeforeCompile = (shader) => {
+		shader.uniforms.uHeartNight = HEART_NIGHT;
+		shader.uniforms.uHeartSpan = HEART_SPAN;
+		shader.vertexShader =
+			'varying float vHeartY;\n' +
+			shader.vertexShader.replace(
+				'#include <project_vertex>',
+				'#include <project_vertex>\nvHeartY = ( modelMatrix * vec4( transformed, 1.0 ) ).y;'
+			);
+		shader.fragmentShader =
+			'varying float vHeartY;\nuniform float uHeartNight;\nuniform vec2 uHeartSpan;\n' +
+			shader.fragmentShader.replace(
+				'#include <opaque_fragment>',
+				`{
+	float across = sqrt( max( 0.0, 1.0 - pow( clamp( abs( dot( normalize( normal ), normalize( vViewPosition ) ) ), 0.0, 1.0 ), 2.0 ) ) );
+	float up = clamp( ( vHeartY - uHeartSpan.x ) / ( uHeartSpan.y - uHeartSpan.x ), 0.0, 1.0 );
+	vec3 deep = mix( vec3( 0.004, 0.17, 0.27 ), vec3( 0.004, 0.11, 0.2 ), uHeartNight );
+	vec3 body = mix( vec3( 0.02, 0.56, 0.72 ), vec3( 0.015, 0.5, 0.62 ), uHeartNight );
+	vec3 glass = mix( body, deep, smoothstep( 0.18, 0.95, across ) );
+	glass += vec3( 0.55, 0.75, 0.75 ) * exp( - across * across / 0.012 );
+	glass *= mix( 1.25, 0.85, up );
+	outgoingLight = gl_FrontFacing ? glass : deep * 0.6;
+	diffuseColor.a = gl_FrontFacing ? mix( 0.78, 0.97, smoothstep( 0.2, 0.9, across ) ) : 0.9;
+}
+#include <opaque_fragment>`
+			);
+	};
+	material.customProgramCacheKey = () => 'lantern-heart';
 	material.needsUpdate = true;
+}
+
+const HEART_NIGHT = { value: 0 };
+const HEART_SPAN = { value: new THREE.Vector2(0, 1) };
+
+/** Tell the glass how far night has come and, once, how high it stands. */
+export function setHeart(night: number, b?: HeartBounds): void {
+	HEART_NIGHT.value = Math.min(1, Math.max(0, night));
+	if (b) HEART_SPAN.value.set(b.bottom, b.top);
 }
 
 /** Heart emissive strength at day/night mix t: LANTERN_DAY_GLOW by day, LANTERN_NIGHT_GLOW at night. */
@@ -145,6 +185,7 @@ export function clipInsideHeart(meshes: readonly THREE.Mesh[], b: HeartBounds): 
 			let c = clones.get(m);
 			if (!c) {
 				c = m.clone();
+				c.userData[CUT_AWAY] = true;
 				c.onBeforeCompile = (shader) => {
 					shader.uniforms.uLanternClip = { value: clip };
 					shader.uniforms.uLanternClipR = { value: radius };

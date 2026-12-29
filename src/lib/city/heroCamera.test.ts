@@ -11,7 +11,8 @@ import {
 	frameToTime,
 	heroScroll,
 	safeFrameFov,
-	scrollToFrame
+	scrollToFrame,
+	uprightness
 } from './heroCamera.ts';
 
 const DEG = Math.PI / 180;
@@ -188,4 +189,12 @@ test('coversViewport only when the box spans the whole viewport', () => {
 	assert.equal(coversViewport(-200, 1400, 1000), true);
 	assert.equal(coversViewport(1, 1400, 1000), false);
 	assert.equal(coversViewport(-200, 999, 1000), false);
+});
+
+test('uprightness: a phone held upright has its own end view, wide screens do not', () => {
+	assert.equal(uprightness(9 / 19.5), 1);
+	assert.equal(uprightness(0.7), 1);
+	assert.equal(uprightness(1), 0);
+	assert.equal(uprightness(16 / 9), 0);
+	assert.ok(uprightness(0.85) > 0.4 && uprightness(0.85) < 0.6);
 });

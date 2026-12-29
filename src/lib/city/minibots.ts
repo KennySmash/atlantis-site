@@ -5,8 +5,8 @@
 // MINIBOT_TALKERS stand in the conversation circles in a member's place
 // (people.ts pickBotSlots), playing the idle clip. Each is a seeded variant,
 // palette and height (MINIBOT_HEIGHT: 1.2-1.8 m, the people are about 1.6-1.85).
-// A walker steps aside round the people near it on its path (dodgeOffset), so
-// it doesn't walk through them. None sit: see the README.
+// Each walker has a stretch of kerb to itself, so two never meet, and keeps to
+// its line: the people step aside for it (people.ts giveWay). None sit: see the README.
 //
 // All of them are one InstancedMesh, so they cost one draw call (and one in the
 // sun shadow pass), however many variants are out: the variants' simplified
@@ -22,7 +22,7 @@
 
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { mulberry32, walkerPose, type ConvoMember, type Walker } from './people.ts';
+import { mulberry32, walkerPose, type ConvoMember, type Passer } from './people.ts';
 import {
 	ROBOT_NIGHT_GLOW,
 	ROBOT_WALK_CLIP,
@@ -41,21 +41,16 @@ export const MINIBOT_TALKERS = 2;
 export const MINIBOT_HEIGHT: [number, number] = [1.2, 1.8];
 export const MINIBOT_TALK_HEIGHT: [number, number] = [1.25, 1.6];
 /**
- * A walker paces the first MINIBOT_WALK_RANGE m of its path (from its first point, the plaza end), there
- * and back, rather than the whole avenue: the paths run 600 m up it, where a 1.5 m bot is a few pixels.
+ * The walkers share the first MINIBOT_WALK_RANGE m of the kerb on each side of the avenue (from the plaza end), rather than
+ * the whole of it: the paths run 600 m up it, where a 1.5 m bot is a few pixels. Each paces its own stretch, there and
+ * back, and MINIBOT_APART (m) lie between one stretch and the next.
  */
 export const MINIBOT_WALK_RANGE = 120;
-/** Sideways spread (m, ±) from the path line, as the people's. */
-export const MINIBOT_SPREAD = 0.5;
-/**
- * Stepping aside: a walking bot keeps MINIBOT_DODGE_R (m) sideways from a person on its path who is
- * within MINIBOT_DODGE_NEAR (m) along it, easing in from MINIBOT_DODGE_FAR, and stays within
- * MINIBOT_LANE_MAX of the path line (clear of the lamps, trees and idle people beside the pavements).
- */
-export const MINIBOT_DODGE_R = 0.8;
-export const MINIBOT_DODGE_NEAR = 1;
-export const MINIBOT_DODGE_FAR = 3;
-export const MINIBOT_LANE_MAX = 0.8;
+export const MINIBOT_APART = 8;
+/** They keep this far (m) to the road's side of the path line: the edge of where people walk. */
+export const MINIBOT_KERB = 0.6;
+/** A walker turns round over this far (m) before the end of its stretch and after it. */
+const TURN_M = 0.6;
 /** Minibot i draws its picks from mulberry32(MINIBOT_SEED + i). */
 export const MINIBOT_SEED = 0x3b0b07;
 /** Name of the idle clip in robot.glb; the variants' simplified meshes are <variant>MINIBOT_LOD_SUFFIX. */
@@ -66,7 +61,7 @@ export const MINIBOT_TEX_W = 2048;
 /** Vertex texture texels per vertex: position + u, normal + v, joints, weights. */
 const TEXELS_PER_VERTEX = 4;
 
-/** One minibot: walking a path (`path`, `s0`, `speed`, `offset`, `range`) or standing at `position` facing `heading`. */
+/** One minibot: walking a path (`path`, `s0`, `speed`, `side`, `from`, `range`) or standing at `position` facing `heading`. */
 export type Minibot = {
 	kind: 'walk' | 'talk';
 	variant: number;
@@ -77,8 +72,10 @@ export type Minibot = {
 	path: number;
 	s0: number;
 	speed: number;
-	offset: number;
-	/** Metres of an open path paced there and back from its first point (a loop is walked whole). */
+	/** Metres to the right of the path (walking from its first point). */
+	side: number;
+	/** The stretch it paces there and back: from this far (m) along the path, and how long. */
+	from: number;
 	range: number;
 	position: Vec3;
 	heading: number;
@@ -98,16 +95,27 @@ export type Minibots = {
 	mesh: THREE.InstancedMesh;
 	update(t: number): void;
 	state(): MinibotState[];
+	/** Where the walking ones are at time `t` (s), for the people to give way to. */
+	passers(t: number): Passer[];
 	setNight(level: number): void;
 	dispose(): void;
 };
 
+/** The paths beside the road: on each side of the avenue's middle (x = 0) the one nearest to it. */
+export function kerbPaths(paths: Vec3[][]): number[] {
+	const nearest = new Map<number, number>();
+	paths.forEach(([[x]], k) => {
+		const best = nearest.get(Math.sign(x));
+		if (best === undefined || Math.abs(x) < Math.abs(paths[best][0][0]))
+			nearest.set(Math.sign(x), k);
+	});
+	return [...nearest.values()];
+}
+
 /**
- * The seeded minibots: `walkers` on `paths` (round robin, pacing the first
- * MINIBOT_WALK_RANGE m of an open one, spread along that there-and-back cycle) at the stride-matched pace of their variant
- * and height (its walk_cycle_m scaled, per walk_duration_s: about 0.9-1.4 m/s),
- * then one per conversation slot. Variants and palettes come round without
- * repeats while there are any left (pickIndex), so a handful of bots show a
+ * The seeded minibots: `walkers` along the kerbPaths in turn, each on its own stretch, at the stride-matched pace of their
+ * variant and height (its walk_cycle_m scaled, per walk_duration_s: about 0.9-1.4 m/s), then one per conversation slot.
+ * Variants and palettes come round without repeats while there are any left (pickIndex), so a handful of bots show a
  * handful of different mechs.
  */
 export function planMinibots(
@@ -137,16 +145,19 @@ export function planMinibots(
 		const height = range[0] + (range[1] - range[0]) * rand();
 		return { variant, palette, height, scale: height / meta.variants[variant].height };
 	};
-	const n = paths.length ? walkers : 0;
+	const kerbs = kerbPaths(paths);
+	const n = kerbs.length ? walkers : 0;
 	for (let i = 0; i < n; i++) {
 		const rand = mulberry32(MINIBOT_SEED + i);
-		const path = i % paths.length;
+		const path = kerbs[i % kerbs.length];
 		const { variant, palette, height, scale } = look(rand, MINIBOT_HEIGHT);
-		const length = pathLength(paths[path]);
-		const range = isClosed(paths[path]) ? length : Math.min(length, MINIBOT_WALK_RANGE);
-		// The k-th bot on its path, of `share`, spread over the there-and-back cycle (2 x range).
-		const k = Math.floor(i / paths.length);
-		const share = Math.ceil((n - path) / paths.length);
+		// The k-th bot at its kerb, of `share`.
+		const k = Math.floor(i / kerbs.length);
+		const share = Math.ceil((n - (i % kerbs.length)) / kerbs.length);
+		const each = Math.min(pathLength(paths[path]), MINIBOT_WALK_RANGE) / share;
+		const range = each - Math.min(MINIBOT_APART, each / 2);
+		const [[x], [x1, , z1]] = [paths[path][0], paths[path][1]];
+		const right = Math.cos(Math.atan2(x1 - x, z1 - paths[path][0][2]));
 		bots.push({
 			kind: 'walk',
 			variant,
@@ -154,9 +165,10 @@ export function planMinibots(
 			height,
 			scale,
 			path,
-			s0: (2 * range * (k + rand())) / share,
+			s0: 2 * range * rand(),
 			speed: (meta.variants[variant].walk_cycle_m * scale) / meta.walk_duration_s,
-			offset: (rand() * 2 - 1) * MINIBOT_SPREAD,
+			side: x * right > 0 ? -MINIBOT_KERB : MINIBOT_KERB,
+			from: k * each,
 			range,
 			position: [0, 0, 0],
 			heading: 0,
@@ -175,7 +187,8 @@ export function planMinibots(
 			path: -1,
 			s0: 0,
 			speed: 0,
-			offset: 0,
+			side: 0,
+			from: 0,
 			range: 0,
 			position: [...slot.position],
 			heading: slot.heading,
@@ -185,95 +198,35 @@ export function planMinibots(
 	return bots;
 }
 
-/**
- * Where someone is along `path` (`length` m) after walking `s` m: the distance
- * from its first point, and whether it is on the way back (open paths
- * ping-pong, as walkerPose; a closed one wraps, never back). Its `offset` to
- * its right is the path's left on the way back.
- */
-export function pathPlace(
-	path: Vec3[],
-	length: number,
-	s: number
-): { along: number; back: boolean } {
-	if (isClosed(path)) return { along: ((s % length) + length) % length, back: false };
-	const u = ((s % (2 * length)) + 2 * length) % (2 * length);
-	return u > length ? { along: 2 * length - u, back: true } : { along: u, back: false };
+/** Where walking bot `b` is along its path at time `t` (s), and how far it has turned from the path's direction (rad). */
+export function botPlace(b: Minibot, t: number): { along: number; turned: number } {
+	const u = THREE.MathUtils.euclideanModulo(b.s0 + b.speed * t, 2 * b.range);
+	const back = u > b.range;
+	const [since, left] = back ? [u - b.range, 2 * b.range - u] : [u, b.range - u];
+	// Half of each turn before the end, half after it.
+	const turn = Math.max(0, 1 - left / TURN_M) - Math.max(0, 1 - since / TURN_M);
+	return {
+		along: b.from + (back ? 2 * b.range - u : u),
+		turned: (back ? Math.PI : 0) + (Math.PI / 2) * turn
+	};
 }
 
-/**
- * Walking bot `b`'s sideways offset (m, to its right) at time `t`: its own,
- * pushed away from each of `people` on its path whose sideways place is within
- * MINIBOT_DODGE_R of it, in full within MINIBOT_DODGE_NEAR along the path and
- * easing out (smoothstep) to MINIBOT_DODGE_FAR; clamped to MINIBOT_LANE_MAX.
- * Everyone moves smoothly, so the offset does too: no state, replays the same.
- */
-export function dodgeOffset(
-	paths: Vec3[][],
-	b: Minibot,
-	people: Walker[],
-	t: number,
-	lengths: number[] = paths.map(pathLength)
-): number {
-	const path = paths[b.path];
-	const length = lengths[b.path];
-	const closed = isClosed(path);
-	const me = botPlace(path, length, b, t);
-	// Sideways places in the path's own frame (+: its right walking from the first point).
-	const mine = me.back ? -b.offset : b.offset;
-	let side = mine;
-	for (const w of people) {
-		if (w.path !== b.path) continue;
-		const p = pathPlace(path, length, w.s0 + w.direction * w.speed * t);
-		let ds = Math.abs(me.along - p.along);
-		if (closed) ds = Math.min(ds, length - ds);
-		if (ds >= MINIBOT_DODGE_FAR) continue;
-		const gap = mine - (p.back ? -w.offset : w.offset);
-		const need = MINIBOT_DODGE_R - Math.abs(gap);
-		if (need <= 0) continue;
-		const u = Math.min(1, (MINIBOT_DODGE_FAR - ds) / (MINIBOT_DODGE_FAR - MINIBOT_DODGE_NEAR));
-		side += (gap < 0 ? -1 : 1) * need * u * u * (3 - 2 * u);
-	}
-	side = Math.max(-MINIBOT_LANE_MAX, Math.min(MINIBOT_LANE_MAX, side));
-	return me.back ? -side : side;
-}
-
-/** Where walking bot `b` is along its path (`length` m) at time `t` (s): pathPlace within its `range`. */
-function botPlace(
-	path: Vec3[],
-	length: number,
-	b: Minibot,
-	t: number
-): { along: number; back: boolean } {
-	return pathPlace(path, isClosed(path) ? length : Math.min(b.range, length), b.s0 + b.speed * t);
-}
-
-/**
- * Where walking bot `b` is at time `t` (s): on its path (ping-pong within its
- * `range`, as the people over theirs), `offset` to its right, or the
- * dodgeOffset round `people` when given.
- */
+/** Where bot `b` is at time `t` (s): on its stretch, `side` to the right of the path, or where it stands. */
 export function minibotPose(
 	paths: Vec3[][],
 	b: Minibot,
-	t: number,
-	people?: Walker[],
-	lengths?: number[]
+	t: number
 ): { position: Vec3; heading: number } {
 	if (b.kind !== 'walk') return { position: b.position, heading: b.heading };
-	const path = paths[b.path];
-	const length = lengths?.[b.path] ?? pathLength(path);
-	// walkerPose's distance for that place: 2 x length - along is `along` on the way back.
-	const { along, back } = botPlace(path, length, b, t);
-	const { position, heading } = walkerPose(path, back ? 2 * length - along : along);
-	const offset = people ? dodgeOffset(paths, b, people, t, lengths) : b.offset;
+	const { along, turned } = botPlace(b, t);
+	const { position, heading } = walkerPose(paths[b.path], along);
 	return {
 		position: [
-			position[0] + offset * Math.cos(heading),
+			position[0] + b.side * Math.cos(heading),
 			position[1],
-			position[2] - offset * Math.sin(heading)
+			position[2] - b.side * Math.sin(heading)
 		],
-		heading
+		heading: heading + turned
 	};
 }
 
@@ -463,7 +416,7 @@ export function createMinibots(
 	meta: RobotMeta,
 	paths: Vec3[][],
 	slots: ConvoMember[],
-	opts: { shadows: boolean; walkers?: number; people?: Walker[] }
+	opts: { shadows: boolean; walkers?: number }
 ): Minibots | null {
 	const walk = THREE.AnimationClip.findByName(animations, ROBOT_WALK_CLIP);
 	const idle = THREE.AnimationClip.findByName(animations, MINIBOT_IDLE_CLIP);
@@ -557,14 +510,13 @@ export function createMinibots(
 		a.paused = true;
 	}
 	const positions: Vec3[] = bots.map(() => [0, 0, 0]);
-	const lengths = paths.map(pathLength);
 	let posed = NaN;
 	const update = (t: number): void => {
 		// A frozen clock (reduced motion): the poses stand.
 		if (t === posed) return;
 		posed = t;
 		bots.forEach((b, i) => {
-			const { position, heading } = minibotPose(paths, b, t, opts.people, lengths);
+			const { position, heading } = minibotPose(paths, b, t);
 			positions[i] = position;
 			_position.set(...position);
 			_quaternion.setFromAxisAngle(_up, heading);
@@ -594,6 +546,9 @@ export function createMinibots(
 			height: b.height,
 			position: positions[i]
 		}));
+	const walkers = bots.filter((b) => b.kind === 'walk');
+	const passers = (t: number): Passer[] =>
+		walkers.map((b) => ({ path: b.path, along: botPlace(b, t).along, side: b.side }));
 	const setNight = (level: number): void => {
 		material.emissiveIntensity = ROBOT_NIGHT_GLOW * level;
 	};
@@ -611,14 +566,7 @@ export function createMinibots(
 		depth.dispose();
 		mesh.dispose();
 	};
-	return { mesh, update, state, setNight, dispose };
-}
-
-/** First point == last point (as people.ts walkerPose): a loop. */
-function isClosed(path: Vec3[]): boolean {
-	const a = path[0];
-	const b = path[path.length - 1];
-	return path.length > 2 && Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) < 1e-3;
+	return { mesh, update, state, passers, setNight, dispose };
 }
 
 function pathLength(path: Vec3[]): number {

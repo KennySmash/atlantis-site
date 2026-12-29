@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>City speed test</title>
+		<meta
+			name="claude:search"
+			content="A speed test for a 3D city scene. Name the device, press start, and the camera rides down a floating city's avenue by day and night while the page times every frame and saves the results. Dark, full-screen, like a graphics benchmark."
+		/>
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<link
+			rel="stylesheet"
+			href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700&family=Outfit:wght@400;600&display=swap"
+		/>
+		<style>
+			:root {
+				color-scheme: dark;
+				--sea: #06182a;
+				--ink: #fff6df;
+				--soft: #b9cbd6;
+				--glow: #53e0e6;
+				--gold: #f0bd5c;
+			}
+			* {
+				box-sizing: border-box;
+				min-width: 0;
+			}
+			html,
+			body {
+				height: 100%;
+			}
+			body {
+				margin: 0;
+				background: var(--sea);
+				color: var(--ink);
+				font:
+					400 16px/1.5 Outfit,
+					system-ui,
+					sans-serif;
+				overflow-x: clip;
+			}
+			#city,
+			#still {
+				position: fixed;
+				inset: 0;
+				width: 100%;
+				height: 100%;
+				display: block;
+			}
+			#still img {
+				width: 100%;
+				height: 100%;
+				object-fit: cover;
+			}
+			main {
+				position: fixed;
+				inset: auto 0 0;
+				max-height: 100%;
+				overflow-y: auto;
+				padding: 9rem max(1rem, calc(50% - 34rem)) 1.5rem;
+				background: linear-gradient(transparent, rgb(6 24 42/0.86) 9rem, var(--sea));
+			}
+			#running,
+			#done {
+				padding-top: 4.5rem;
+				background: linear-gradient(transparent, rgb(6 24 42/0.85) 5rem);
+			}
+			#done {
+				max-height: 52%;
+				padding-top: 2.5rem;
+			}
+			main,
+			body[data-view='running'] #intro,
+			body[data-view='done'] #intro {
+				display: none;
+			}
+			body[data-view='intro'] #intro,
+			body[data-view='running'] #running,
+			body[data-view='done'] #done {
+				display: block;
+			}
+			body:not([data-view='intro']) #still {
+				display: none;
+			}
+			h1 {
+				font:
+					700 clamp(2rem, 7vw, 3.2rem)/1.05 'Cinzel Decorative',
+					Georgia,
+					serif;
+				margin: 0 0 0.6rem;
+			}
+			p {
+				margin: 0 0 0.9rem;
+				max-width: 62ch;
+			}
+			.soft {
+				color: var(--soft);
+				font-size: 0.95rem;
+			}
+			label {
+				display: block;
+				margin-bottom: 0.3rem;
+			}
+			input:not([type='range']),
+			textarea {
+				width: 100%;
+				font: inherit;
+				color: var(--ink);
+				background: rgb(6 24 42/0.7);
+				border: 1px solid #4c7188;
+				border-radius: 6px;
+				padding: 0.6rem 0.75rem;
+			}
+			.row {
+				display: flex;
+				flex-wrap: wrap;
+				gap: 0.6rem;
+				align-items: end;
+				margin-bottom: 0.9rem;
+			}
+			.row > div {
+				flex: 1 1 15rem;
+			}
+			button {
+				font: 600 1rem/1.2 inherit;
+				font-family: inherit;
+				min-height: 44px;
+				padding: 0.6rem 1.1rem;
+				border-radius: 6px;
+				border: 1px solid #4c7188;
+				background: rgb(6 24 42/0.7);
+				color: var(--ink);
+				cursor: pointer;
+			}
+			button[aria-pressed='true'] {
+				background: var(--ink);
+				color: var(--sea);
+				border-color: var(--ink);
+			}
+			#start {
+				background: var(--glow);
+				border-color: var(--glow);
+				color: #04202b;
+			}
+			button:disabled {
+				opacity: 0.75;
+				cursor: default;
+			}
+			:focus-visible {
+				outline: 3px solid var(--gold);
+				outline-offset: 2px;
+			}
+			input[type='range'] {
+				width: 100%;
+				height: 44px;
+				accent-color: var(--glow);
+			}
+			.track {
+				height: 6px;
+				border-radius: 3px;
+				background: rgb(255 255 255/0.2);
+				overflow: hidden;
+			}
+			#bar {
+				height: 100%;
+				width: 0;
+				background: var(--glow);
+			}
+			.figures {
+				display: grid;
+				grid-template-columns: repeat(3, minmax(0, 1fr));
+				gap: 1rem;
+				margin: 0 0 0.8rem;
+			}
+			.figures b {
+				display: block;
+				font-size: clamp(2rem, 9vw, 3rem);
+				line-height: 1;
+				font-weight: 600;
+			}
+			#runs {
+				margin: 0.2rem 0 0;
+				padding: 0;
+				list-style: none;
+			}
+		</style>
+	</head>
+	<body data-view="intro">
+		<canvas id="city" aria-hidden="true"></canvas>
+		<picture id="still"
+			><source media="(max-aspect-ratio: 1007/1000)" srcset="./city/still-avenue-tall.webp" />
+			<img
+				src="./city/still-avenue.webp"
+				alt="The avenue of Atlantis by night, with the Lantern at its end"
+		/></picture>
+
+		<main id="intro">
+			<h1>City speed test</h1>
+			<p>
+				The camera rides down the avenue by day and by night while the page times every frame. It
+				takes about a minute and a half. Keep this page in front and the screen awake: tap it now
+				and then.
+			</p>
+			<div class="row">
+				<div>
+					<label for="device">Which device is this?</label
+					><input id="device" autocomplete="off" maxlength="60" />
+				</div>
+				<button id="start" type="button">Start the test</button>
+				<claude-share></claude-share>
+			</div>
+			<p class="soft">
+				It downloads 10 MB and records the browser, screen size, graphics chip and frame times.
+				<span id="storage" role="status">Connecting to the results…</span>
+			</p>
+			<div id="tested" class="soft" hidden>
+				Frames a second so far
+				<ul id="runs"></ul>
+			</div>
+		</main>
+
+		<main id="running">
+			<p id="status" role="status">Getting ready</p>
+			<div class="track"><div id="bar"></div></div>
+		</main>
+
+		<main id="done">
+			<div class="figures">
+				<div><b id="dayFps"></b>frames a second by day</div>
+				<div><b id="nightFps"></b>by night</div>
+				<div><b id="smoothFps"></b>by night, smoothest edges</div>
+			</div>
+			<p id="saved" role="status">Saving…</p>
+			<label for="place">Look around: slide along the avenue</label>
+			<input id="place" type="range" min="0" max="100" value="100" />
+			<div class="row">
+				<button type="button" data-mode="day">Day</button
+				><button type="button" data-mode="night">Night</button>
+				<button type="button" data-smooth="0">Edges: plain</button
+				><button type="button" data-smooth="2">Smoother</button
+				><button type="button" data-smooth="4">Smoothest</button>
+			</div>
+			<label for="notes"
+				>Leave the edges on the setting you like best, and note anything that looked wrong</label
+			>
+			<textarea id="notes" rows="2"></textarea>
+			<div class="row" style="margin-top: 0.6rem">
+				<button id="send" type="button">Send notes</button>
+				<button id="endure" type="button">Run 3 more minutes, to check for heat</button>
+				<button id="copy" type="button">Copy results</button>
+			</div>
+		</main>
+		<script type="module" src="./main.ts"></script>
+	</body>
+</html>

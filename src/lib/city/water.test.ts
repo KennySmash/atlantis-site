@@ -12,7 +12,12 @@ import {
 } from './water.ts';
 import type { Vec3 } from './props.ts';
 
-function scene(): { root: THREE.Group; water: THREE.Mesh; canal: THREE.Mesh; base: THREE.MeshStandardMaterial } {
+function scene(): {
+	root: THREE.Group;
+	water: THREE.Mesh;
+	canal: THREE.Mesh;
+	base: THREE.MeshStandardMaterial;
+} {
 	const base = new THREE.MeshStandardMaterial({ color: 0x03191f, roughness: 0.22 });
 	base.name = 'HERO_MAT_AP_Water';
 	base.vertexColors = true;
@@ -54,7 +59,9 @@ test('applyWater returns null when the name is missing', () => {
 test('nearestLights returns the n nearest sorted by distance', () => {
 	const origin: Vec3 = [0, 0, 0];
 	const pts = [light(5, 0, 0), light(1, 0, 0), light(0, 0, -3), light(0, 9, 0), light(2, 0, 0)];
-	const got = nearestLights(pts, origin, 3).map((l) => l.position[0] + l.position[1] - l.position[2]);
+	const got = nearestLights(pts, origin, 3).map(
+		(l) => l.position[0] + l.position[1] - l.position[2]
+	);
 	assert.deepEqual(got, [1, 2, 3]);
 	assert.equal(nearestLights(pts, origin, 10).length, pts.length);
 	assert.equal(pts[0].position[0], 5, 'input order untouched');
@@ -74,7 +81,8 @@ test('waterLights takes night-marked instances and surfaces, nearest the origin'
 	lamp.name = 'NIGHT_Lamp';
 	lamp.userData = { night_emissive: [1, 0.5, 0.25, 2] };
 	const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), lamp, 3);
-	for (let i = 0; i < 3; i++) lamps.setMatrixAt(i, new THREE.Matrix4().makeTranslation(10 * (i + 1), 0, 0));
+	for (let i = 0; i < 3; i++)
+		lamps.setMatrixAt(i, new THREE.Matrix4().makeTranslation(10 * (i + 1), 0, 0));
 	const ring = new THREE.MeshStandardMaterial();
 	ring.name = 'NIGHT_WellRing';
 	ring.userData = { night_emissive: [0, 1, 1, 4] };

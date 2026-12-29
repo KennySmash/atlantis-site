@@ -88,3 +88,39 @@ test('installShadowLayer shows the proxy layer to the camera only during shadowM
 	uninstall();
 	assert.equal(renderer.shadowMap.render, original);
 });
+
+test('triangles too small to show in the shadow map are left out, measured in world space', () => {
+	const root = new THREE.Group();
+	const small = box(0); // 2 m cube: each triangle is 2 m2, 0.02 m2 once scaled to a tenth
+	small.scale.setScalar(0.1);
+	const big = box(5);
+	const flat = box(10);
+	flat.geometry = flat.geometry.toNonIndexed();
+	root.add(small, big, flat);
+	const all = buildShadowProxy(root, NEAR);
+	assert.equal(all!.proxy.geometry.index!.count, 36 * 3, 'nothing is dropped by default');
+	const built = buildShadowProxy(root, NEAR, THREE.DoubleSide, 0.0215);
+	assert.ok(built);
+	assert.equal(built.proxy.geometry.index!.count, 36 * 2);
+	assert.equal(built.casters.length, 3, 'the small mesh is still a replaced caster');
+	const used = new Set(built.proxy.geometry.index!.array);
+	const pos = built.proxy.geometry.getAttribute('position');
+	assert.ok(
+		[...used].every((i) => pos.getX(i) >= 4),
+		'only the full-size boxes are drawn'
+	);
+});
+
+test('triangles a light sees edge-on or outside its map are left out, unless another light sees them', () => {
+	const root = new THREE.Group();
+	root.add(box(0), box(30)); // the second is inside NEAR but outside the map below
+	const up = new THREE.Vector3(0, 1, 0);
+	const east = new THREE.Vector3(1, 0, 0);
+	const count = (dirs: THREE.Vector3[]): number => {
+		const view = { centre: new THREE.Vector3(), half: 10, dirs, minArea: 0.01 };
+		return buildShadowProxy(root, NEAR, THREE.DoubleSide, 0, view)!.proxy.geometry.index!.count / 3;
+	};
+	assert.equal(count([up]), 4, 'top and bottom of the near box');
+	assert.equal(count([east]), 8, 'the two sides facing the light, of both boxes in line with it');
+	assert.equal(count([up, east]), 12, 'what either light sees');
+});

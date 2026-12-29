@@ -2,6 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
+	import ModeToggle from '#lib/city/ModeToggle.svelte';
 
 	const DISCORD_INVITE = 'https://discord.com/invite/4gQAndh';
 
@@ -110,6 +111,9 @@
 					</li>
 				{/if}
 			{/each}
+			{#if isCurrent('/city')}
+				<li><ModeToggle /></li>
+			{/if}
 			<li class="join">
 				<a class="hud-button" href={DISCORD_INVITE} target="_blank" rel="noopener noreferrer">
 					Join

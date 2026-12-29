@@ -1,25 +1,37 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { CityHeroMode, CityHeroScene } from '#lib/city/CityHeroScene.js';
+	import type { CityHeroScene } from '#lib/city/CityHeroScene.js';
 	import { coversViewport, heroScroll } from '#lib/city/heroCamera.js';
-	import { readMode, saveMode } from '#lib/city/mode.js';
+	import { getLoadingTracker } from '#lib/loading.svelte.js';
+	import { cityMode } from '#lib/city/cityMode.svelte.js';
 
-	const GLB_URL = '/city/hero.glb';
+	const PACKAGES_URL = '/city/hero_packages.json';
 	const PROPS_URL = '/city/hero_props.json';
-	const STILL_URL = '/city/hero-still.webp';
+	/** The loading cover lifts when the city is ready, or after this long (ms), onto a picture of the opening view. */
+	const COVER_MAX_MS = 8000;
+	/** The city's share of the cover's bar, in steps. */
+	const COVER_STEPS = 12;
+	/** The scroll cue goes for good after this much scrolling (px). */
+	const CUE_GONE_PX = 12;
 
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let below: HTMLElement | undefined = $state();
-	let modeButton: HTMLButtonElement | undefined = $state();
 	let live = $state(false);
-	let toggleOverSection = $state(false);
-	let mode: CityHeroMode = $state('day');
-	let scene: CityHeroScene | undefined;
+	/** The live scene can't run here: a picture of the avenue by night stands in for it. */
+	let failed = $state(false);
+	const still = $derived(failed ? 'avenue' : cityMode.current);
+	const loading = getLoadingTracker();
+	let scrolled = $state(false);
+	let scene: CityHeroScene | undefined = $state.raw();
 
-	function toggleMode(): void {
-		mode = mode === 'night' ? 'day' : 'night';
-		saveMode(mode);
-		scene?.setMode(mode);
+	$effect(() => scene?.setMode(cityMode.current));
+
+	/** The cue at the foot of the opening view: down to the avenue. */
+	function enter(): void {
+		if (!below) return;
+		const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const avenue = below.getBoundingClientRect().top + window.scrollY - window.innerHeight;
+		window.scrollTo({ top: avenue, behavior: calm ? 'auto' : 'smooth' });
 	}
 
 	function scrollState(): { progress: number; drop: number; covered: boolean } {
@@ -31,54 +43,72 @@
 	}
 
 	onMount(() => {
-		mode = readMode();
+		const unfollow = cityMode.follow();
 		let disposed = false;
 
 		const onScroll = (): void => {
-			if (below && modeButton) {
-				toggleOverSection =
-					below.getBoundingClientRect().top < modeButton.getBoundingClientRect().bottom;
-			}
+			if (window.scrollY > CUE_GONE_PX) scrolled = true;
 			if (!scene) return;
 			const { progress, drop, covered } = scrollState();
 			scene.setScroll(progress, drop);
 			scene.setPaused(covered);
 		};
 		const onResize = (): void => {
-			scene?.resize(window.innerWidth, window.innerHeight);
+			// Without the scrollbar: a canvas wider than it is shown gets resampled, which softens every edge.
+			scene?.resize(document.documentElement.clientWidth, window.innerHeight);
 			onScroll();
 		};
 		window.addEventListener('scroll', onScroll, { passive: true });
 		window.addEventListener('resize', onResize);
 		onScroll();
 
+		const steps = Array.from({ length: COVER_STEPS }, () => Promise.withResolvers<void>());
+		for (const step of steps) loading?.track(step.promise);
+		const report = (fraction: number): void =>
+			steps.slice(0, Math.floor(fraction * COVER_STEPS)).forEach((step) => step.resolve());
+		const coverTimeout = setTimeout(() => report(1), COVER_MAX_MS);
+
 		const fail = (err: unknown): void => {
 			console.warn('City hero: showing the still instead of the live scene.', err);
 			scene?.destroy();
 			scene = undefined;
+			failed = true;
+			report(1);
 		};
 
 		void import('#lib/city/CityHeroScene.js')
 			.then(async ({ CityHeroScene }) => {
 				if (disposed || !canvas) return;
+				// In development, ?load=stream or preload tries either way of loading, ?quality=0 to 5 holds a level.
+				const query = import.meta.env.DEV ? new URLSearchParams(location.search) : null;
+				const level = query?.get('quality');
 				scene = new CityHeroScene(canvas, {
+					quality: level ? Number(level) : undefined,
 					reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
 					mobile: window.matchMedia('(pointer: coarse)').matches
 				});
-				scene.setMode(mode);
 				if (import.meta.env.DEV) {
 					(window as unknown as { __cityHero?: CityHeroScene }).__cityHero = scene;
 				}
 				onResize();
-				await scene.load(GLB_URL, PROPS_URL);
+				const asked = query?.get('load');
+				await scene.load(PACKAGES_URL, PROPS_URL, {
+					loading: asked === 'stream' || asked === 'preload' ? asked : undefined,
+					// The last step waits for the first picture.
+					onProgress: ({ fraction }) => report(fraction * (1 - 1 / COVER_STEPS))
+				});
 				if (disposed) return;
 				onResize();
 				live = true;
+				report(1);
 			})
 			.catch(fail);
 
 		return () => {
 			disposed = true;
+			unfollow();
+			clearTimeout(coverTimeout);
+			report(1);
 			window.removeEventListener('scroll', onScroll);
 			window.removeEventListener('resize', onResize);
 			scene?.destroy();
@@ -93,16 +123,21 @@
 
 <div class="stage">
 	<canvas bind:this={canvas} aria-hidden="true"></canvas>
-	<img
-		class="still"
-		class:hidden={live}
-		src={STILL_URL}
-		alt="The Atlantis plaza well, with “Welcome to Atlantis” across the water"
-	/>
+	<picture>
+		<source media="(max-aspect-ratio: 1007/1000)" srcset="/city/still-{still}-tall.webp" />
+		<img
+			class="still"
+			class:hidden={live}
+			src="/city/still-{still}.webp"
+			alt={failed
+				? 'The avenue of Atlantis by night, from the plaza to the Lantern'
+				: 'The Atlantis plaza well, with “Welcome to Atlantis” across the water'}
+		/>
+	</picture>
 </div>
 <h1 class="visually-hidden">Atlantis city</h1>
-<div class="track"></div>
-<section class="below" class:night={live && mode === 'night'} bind:this={below}>
+<div class="track" class:still-only={failed}></div>
+<section class="below" class:night={live && cityMode.current === 'night'} bind:this={below}>
 	<div class="cut" aria-hidden="true"></div>
 	<div class="copy">
 		<h2>The city on the sea</h2>
@@ -128,20 +163,16 @@
 </section>
 <button
 	type="button"
-	class="mode"
-	class:night={mode === 'night'}
-	class:over-section={toggleOverSection}
-	bind:this={modeButton}
-	aria-pressed={mode === 'night'}
-	onclick={toggleMode}
+	class="cue"
+	class:gone={!live || scrolled}
+	inert={!live || scrolled}
+	onclick={enter}
 >
-	Night
+	Enter the city
+	<svg viewBox="0 0 24 44" aria-hidden="true"><path d="M12 1v41M3 33l9 9 9-9" /></svg>
 </button>
 
 <style>
-	@import url('https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700&display=swap');
-	@import url('https://fonts.googleapis.com/css2?family=Ubuntu+Sans+Mono:wght@400;500&display=swap');
-
 	.stage {
 		position: fixed;
 		inset: 0;
@@ -167,18 +198,6 @@
 		opacity: 0;
 	}
 
-	@media (max-aspect-ratio: 1007/1000) {
-		.still {
-			inset: auto;
-			top: 50%;
-			left: 50%;
-			width: 176.6%;
-			height: auto;
-			aspect-ratio: 16 / 9;
-			transform: translate(-50%, -50%);
-		}
-	}
-
 	@media (prefers-reduced-motion: reduce) {
 		.still {
 			transition: none;
@@ -187,6 +206,10 @@
 
 	.track {
 		height: 400vh;
+	}
+
+	.track.still-only {
+		height: 100vh;
 	}
 
 	.visually-hidden {
@@ -211,7 +234,7 @@
 		min-height: 100vh;
 		background: linear-gradient(var(--sea-top), var(--sea) 60vh);
 		color: var(--body);
-		font-family: 'Ubuntu Sans Mono', monospace;
+		font-family: 'Ubuntu Sans Mono Variable', monospace;
 	}
 
 	.below.night {
@@ -255,47 +278,72 @@
 		font-size: 1.05rem;
 	}
 
-	.mode {
+	.cue {
 		position: fixed;
-		right: 1rem;
-		bottom: 1rem;
+		left: 50%;
+		bottom: max(11vh, env(safe-area-inset-bottom));
 		z-index: 1;
-		padding: 0.5rem 1rem;
-		border: 1px solid rgb(255 255 255 / 0.6);
-		border-radius: 999px;
-		background: rgb(20 30 50 / 0.55);
-		color: #fff;
-		font: inherit;
+		display: grid;
+		justify-items: center;
+		gap: 0.6rem;
+		padding: 1.1rem 3.5rem 0.75rem;
+		border: 0;
+		background: radial-gradient(
+			closest-side,
+			rgb(4 20 34 / 0.72),
+			rgb(4 20 34 / 0.4) 55%,
+			transparent
+		);
+		color: #fff6df;
+		font-family: 'Cinzel Decorative', cursive;
+		font-size: clamp(1.2rem, 2.8vw, 1.7rem);
+		letter-spacing: 0.06em;
+		text-shadow:
+			0 0 0.3em rgb(4 20 34 / 0.9),
+			0 0 1.4em rgb(4 20 34 / 0.75);
+		white-space: nowrap;
 		cursor: pointer;
-		backdrop-filter: blur(4px);
+		transform: translateX(-50%);
+		transition:
+			opacity 0.6s ease,
+			visibility 0.6s;
 	}
 
-	@media (max-width: 52rem) {
-		.mode {
-			transition:
-				opacity 0.3s ease,
-				visibility 0.3s;
-		}
+	.cue.gone {
+		opacity: 0;
+		visibility: hidden;
+	}
 
-		.mode.over-section {
-			opacity: 0;
-			visibility: hidden;
+	.cue svg {
+		width: 1.1rem;
+		height: 2.4rem;
+		fill: none;
+		stroke: #fff6df;
+		stroke-width: 2.6;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+		filter: drop-shadow(0 0 3px rgb(4 20 34 / 0.8));
+		animation: beckon 2.6s ease-in-out infinite;
+	}
+
+	@keyframes beckon {
+		50% {
+			transform: translateY(0.4rem);
 		}
+	}
+
+	.cue:focus-visible {
+		outline: 2px solid #fff;
+		outline-offset: 2px;
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.mode {
+		.cue {
 			transition: none;
 		}
-	}
 
-	.mode.night {
-		background: rgb(255 214 150 / 0.85);
-		color: #1a1a2e;
-	}
-
-	.mode:focus-visible {
-		outline: 2px solid #fff;
-		outline-offset: 2px;
+		.cue svg {
+			animation: none;
+		}
 	}
 </style>

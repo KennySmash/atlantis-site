@@ -1,26 +1,16 @@
-// People for the /city hero: figures walking the export's walk paths
-// (hero_props.json `walk_paths`: the avenue pavements, open lines; a path left
-// whole as a loop is walked round). No walkers circle the plaza. Spec "Moving things": low-poly,
-// instanced, the hundreds at most. The figures are the PSX pack characters
-// baked by export_people.py (people.glb: one mesh per variant, WALK_KEYS morph
-// targets, one atlas material), one InstancedMesh per variant. Without that glb
-// they fall back to greybox capsules (a body plus a head, one InstancedMesh,
-// colours from a muted palette). The layout is seeded per path index
-// (mulberry32), so every load looks the same. With the baked characters,
-// IDLE_SITTERS and IDLE_LEANERS more stay still at the export's idle spots
-// (hero_props.json `idle_spots`), sitting on a ledge, leaning back on a wall or
-// forward on a railing in the cast's static `sit` / `lean` / `lean_fwd` pose,
-// and CONVO_GROUPS conversations of 2-5 people stand in a circle at the export's
-// `talk_spots`, stepping between `stand` and `talk`. All of them are drawn by
-// the walkers' InstancedMeshes (no extra calls).
+// Where the people of the /city hero go: along the export's walk paths (hero_props.json `walk_paths`: the avenue
+// pavements, open lines; a path left whole as a loop is walked round) and streetLife.ts's routes, sitting and leaning at
+// its idle spots, and talking in circles at its talk spots. The layout is seeded (mulberry32), so every load looks the
+// same. atlanteanCrowd.ts draws them. Should that fail, createPeople walks plain capsules (a body plus a head) instead.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { IdleSpot, TalkSpot, Vec3 } from './props.ts';
+import type { StreetRoute } from './streetLife.ts';
 
 /** Figures per walk path, desktop and mobile, and their walking speeds (m/s). */
-export const PEOPLE_PER_PATH = 30;
-export const PEOPLE_PER_PATH_MOBILE = 20;
+export const PEOPLE_PER_PATH = 22;
+export const PEOPLE_PER_PATH_MOBILE = 14;
 export const WALK_SPEED: [number, number] = [0.9, 1.5];
 
 /**
@@ -45,15 +35,16 @@ const CONVO_MIN_R = 0.55;
 const CONVO_JITTER_R = 0.06;
 const CONVO_JITTER_ANGLE = 0.18;
 const CONVO_JITTER_FACING = 0.2;
-/** Turns per schedule (it loops), each CONVO_TURN_S long with gesture beats of CONVO_BEAT_S (s). */
+/** Turns per schedule (it loops), each CONVO_TURN_S long (s). */
 const CONVO_TURNS = 24;
 const CONVO_TURN_S: [number, number] = [2.5, 6];
-const CONVO_BEAT_S: [number, number] = [0.5, 1.1];
 /** Chance a turn has a second talker (someone chipping in): never more than two at once. */
 const CONVO_OVERLAP = 0.3;
 const CONVO_SEED = 0xc0b5;
 /** Which conversation places go to the minibots (pickBotSlots). */
 const BOT_SLOT_SEED = 0xb075;
+/** A minibot in a conversation has this much room (m, middle to middle): its arms reach wider than a person's. */
+export const BOT_ROOM = 1.35;
 /** Idle people stand at least this far (m) apart, so a facade gets a few, not a row. */
 export const IDLE_GAP = 2;
 /** A sitter's seat height (scaled) may miss the spot's drop by this much (m): feet a little short of or into the ground. */
@@ -74,6 +65,10 @@ const HEAD_HEIGHT_SEGMENTS = 4;
 const SCALE_RANGE: [number, number] = [0.92, 1.06];
 /** Sideways spread (m, ±) from the path line, so a path reads as a pavement, not a queue. */
 const LATERAL_SPREAD = 0.6;
+/** A walker passes a minibot at least this far (m) to its side, all the way from NEAR (m) before it, starting at FAR. */
+export const GIVE_WAY_M = 1.05;
+const GIVE_WAY_NEAR = 1;
+export const GIVE_WAY_FAR = 4;
 /** Step bob: amplitude (m) once per stride (m). */
 const STEP_BOB_M = 0.035;
 const STRIDE_M = 0.75;
@@ -83,8 +78,7 @@ const PERSON_ROUGHNESS = 0.85;
 /** mulberry32 seed of path `i` is PATH_SEED + i; its variant picks come from VARIANT_SEED + i. */
 const PATH_SEED = 0x5eed;
 const VARIANT_SEED = 0xca57;
-/** Pick weight of a uniformed variant (police, firefighter, …) against a civilian's 1, so the street isn't a third uniforms. */
-export const UNIFORM_WEIGHT = 0.5;
+const ROUTE_SEED = 0x90e5;
 /** First and last point closer than this (m) make a closed loop. */
 const CLOSED_EPS = 1e-3;
 
@@ -94,12 +88,16 @@ export type PeopleOptions = {
 	perPath: number;
 	speed: [number, number];
 	variantWeights?: number[];
-	/** Idle sitters and leaners placed at `idleSpots` (baked characters only; default none). */
+	/** Idle sitters and leaners placed at `idleSpots` (default none). */
 	idle?: { sit: number; lean: number };
 	idleSpots?: IdleSpot[];
-	/** Conversation groups at `talkSpots` (baked characters with stand/talk only; default none). */
+	/** Railings where somebody always leans and looks out. */
+	lookouts?: IdleSpot[];
+	/** Conversation groups at `talkSpots` (default none). */
 	convos?: number;
 	talkSpots?: TalkSpot[];
+	/** Routes besides the paths, with their own walkers: strolling groups, errands (streetLife.ts). */
+	routes?: StreetRoute[];
 	/** Conversation places handed to the minibots (pickBotSlots): left out here, returned as `slots`. */
 	botSlots?: number;
 };
@@ -113,76 +111,33 @@ export type Walker = {
 	scale: number;
 	color: number;
 	variant: number;
+	/** Metres at either end of its path that lie indoors: it isn't drawn there. */
+	hide?: number;
 };
-/**
- * `meshes`: one InstancedMesh for the capsules, or one per character variant that has walkers;
- * `walkers` the walking layout (the minibots step round them) and `slots` the conversation places
- * left for the minibots (opts.botSlots).
- */
-export type People = {
-	meshes: THREE.InstancedMesh[];
-	update(t: number): void;
+/** Someone on `path` whom the walkers there give way to: `along` it and to its `side` (m), as pathPlace has them. */
+export type Passer = { path: number; along: number; side: number };
+/** `walkers`: the walking layout; `slots`: the conversation places left for the minibots (opts.botSlots). */
+export type People<M extends THREE.Mesh = THREE.Mesh> = {
+	meshes: M[];
+	/** `eye`: who is far away or out of its sight moves less often. */
+	update(t: number, eye?: THREE.Camera): void;
 	dispose(): void;
 	walkers?: Walker[];
 	slots?: ConvoMember[];
+	/** Keep this share of the walkers (0 to 1); everyone who sits, leans or talks stays. */
+	thin?(share: number): void;
+	/** From now on the walkers step aside for those `passers` gives for a time (s). */
+	giveWayTo?(passers: (t: number) => Passer[]): void;
 };
 
-/** people_meta.json, written by export_people.py beside people.glb. */
-export type PeopleMeta = {
-	version: number;
-	/** Walk keys (morph targets walk_0…) per cycle. */
-	keys: number;
-	/** Metres per walk cycle (two steps), mean over the cast. */
-	cycle_m: number;
-	/** Morph target index of each static pose, after the walk keys (version 2; lean_fwd, stand, talk version 3). */
-	poses?: PosesMeta;
-	/** Pose measures in the character's frame, forward = its facing (version 2): seat contact above the
-	 * soles, ledge edge forward of the origin, wall plane behind the origin; version 3: the rail's near
-	 * face forward of the origin and its top above the soles for the forward lean. */
-	variants: {
-		name: string;
-		height: number;
-		kind: string | null;
-		cycle_m?: number;
-		sit_seat_h?: number;
-		sit_edge?: number;
-		lean_back?: number;
-		lean_fwd_front?: number;
-		lean_fwd_top?: number;
-	}[];
-};
-export type PosesMeta = {
-	sit: number;
-	lean: number;
-	lean_fwd?: number;
-	stand?: number;
-	talk?: number;
-};
-/** A variant's static-pose measures (m, unscaled): see PeopleMeta. fwdFront/fwdTop with version 3. */
+/** A variant's static-pose measures (m, unscaled): the seat above the soles, the ledge's edge ahead of the
+ * origin, the wall behind it, and for the forward lean the rail's near face ahead of it and its top. */
 export type PoseBody = {
 	seatH: number;
 	sitEdge: number;
 	leanBack: number;
 	fwdFront?: number;
 	fwdTop?: number;
-};
-/** One character variant: its geometry (with the walk morph targets), the glb node's transform and its cycle (m). */
-export type CastMember = {
-	name: string;
-	geometry: THREE.BufferGeometry;
-	matrix: THREE.Matrix4;
-	cycleM: number;
-	uniform: boolean;
-	/** Set when the glb has the static poses. */
-	body?: PoseBody;
-};
-/** `keys` walk keys; `targets` morph targets in all (the walk keys, then the `poses`, if any). */
-export type PeopleCast = {
-	members: CastMember[];
-	material: THREE.Material;
-	keys: number;
-	targets: number;
-	poses?: PosesMeta;
 };
 /** One idle person: pose, character variant, height scale and the spot it's placed at. */
 export type Idler = {
@@ -193,13 +148,10 @@ export type Idler = {
 };
 /** One person in a conversation: character variant, height scale, where it stands and its heading. */
 export type ConvoMember = { variant: number; scale: number; position: Vec3; heading: number };
-/** One talk turn of a conversation: its start (s, into the loop), length, gesture beat and talkers (1 or 2). */
-export type ConvoTurn = { start: number; length: number; beat: number; talkers: number[] };
+/** One talk turn of a conversation: its start (s, into the loop), length and talkers (1 or 2). */
+export type ConvoTurn = { start: number; length: number; talkers: number[] };
 /** A conversation: its spot, members round it and the looping talk schedule (`period` s long). */
 export type Convo = { spot: TalkSpot; members: ConvoMember[]; turns: ConvoTurn[]; period: number };
-/** Mesh name prefix of the variants in people.glb. */
-export const PEOPLE_MESH_PREFIX = 'PEOPLE_';
-
 /** mulberry32 PRNG: a function returning uniform floats in [0, 1). */
 export function mulberry32(seed: number): () => number {
 	let a = seed >>> 0;
@@ -302,6 +254,57 @@ export function planWalkers(paths: Vec3[][], opts: PeopleOptions): Walker[] {
 	return walkers;
 }
 
+/** The walkers of `opts.routes`, on paths numbered from `first` on, dressed as planWalkers' are. */
+export function planRouteWalkers(first: number, opts: PeopleOptions): Walker[] {
+	const rand = mulberry32(ROUTE_SEED);
+	return (opts.routes ?? []).flatMap((route, i) =>
+		route.walkers.map((w): Walker => ({
+			...w,
+			path: first + i,
+			direction: 1,
+			scale: SCALE_RANGE[0] + (SCALE_RANGE[1] - SCALE_RANGE[0]) * rand(),
+			color: PALETTE[Math.floor(rand() * PALETTE.length)],
+			variant: weightedPick(opts.variantWeights, rand()),
+			hide: route.hide
+		}))
+	);
+}
+
+/**
+ * Where someone is along `path` after walking `s` m: the distance from its first point, and whether they are on the way
+ * back (open paths ping-pong, as walkerPose; a closed one wraps, never back). Their `offset` to their right is the
+ * path's left on the way back.
+ */
+export function pathPlace(path: Vec3[], s: number): { along: number; back: boolean } {
+	const { length, closed } = metricOf(path);
+	if (closed) return { along: THREE.MathUtils.euclideanModulo(s, length), back: false };
+	const u = THREE.MathUtils.euclideanModulo(s, 2 * length);
+	return u > length ? { along: 2 * length - u, back: true } : { along: u, back: false };
+}
+
+/** Whether walker `w`, `s` m into its open path's there-and-back, is behind a door. */
+export function isIndoors(path: Vec3[], w: Walker, s: number): boolean {
+	if (!w.hide) return false;
+	const { along } = pathPlace(path, s);
+	return along < w.hide || along > metricOf(path).length - w.hide;
+}
+
+/**
+ * The side (m, in the path's frame) taken by a walker `along` a path who keeps to `side`: at least GIVE_WAY_M from each of
+ * `passers`, on the side of the path away from theirs, in full within GIVE_WAY_NEAR along it and easing out to GIVE_WAY_FAR.
+ */
+export function giveWay(side: number, along: number, passers: readonly Passer[]): number {
+	for (const p of passers) {
+		const ahead = Math.abs(along - p.along);
+		if (ahead >= GIVE_WAY_FAR) continue;
+		const away = p.side > 0 ? -1 : 1;
+		const short = GIVE_WAY_M - (side - p.side) * away;
+		if (short > 0)
+			side += away * short * (1 - THREE.MathUtils.smoothstep(ahead, GIVE_WAY_NEAR, GIVE_WAY_FAR));
+	}
+	return side;
+}
+
 /** Index into `weights` that `u` (in [0, 1)) falls in, by cumulative weight; 0 without weights. */
 export function weightedPick(weights: number[] | undefined, u: number): number {
 	if (!weights || weights.length === 0) return 0;
@@ -312,111 +315,6 @@ export function weightedPick(weights: number[] | undefined, u: number): number {
 		if (u * total < acc) return k;
 	}
 	return weights.length - 1;
-}
-
-/**
- * Walk key shown after `distance` m walked, with `cycle` m per cycle of `keys`
- * keys: floor(phase · keys) for phase = (distance / cycle) mod 1, wrapping.
- */
-export function walkKey(distance: number, cycle: number, keys: number): number {
-	const phase = (((distance / cycle) % 1) + 1) % 1;
-	return Math.min(keys - 1, Math.floor(phase * keys));
-}
-
-/**
- * Morph influences for walk key `key` (or static pose target `key`) out of
- * `keys` targets: exactly that key at 1, every other at 0. Stepped on purpose,
- * never blended: the chunky 6-frame walk and the still poses are the look (the
- * robots added later are the fluid ones).
- */
-export function walkInfluences(key: number, keys: number, out: number[] = []): number[] {
-	out.length = keys;
-	for (let k = 0; k < keys; k++) out[k] = k === key ? 1 : 0;
-	return out;
-}
-
-/** Check people_meta.json's shape (a stale or wrong file fails loudly). */
-export function parsePeopleMeta(json: unknown): PeopleMeta {
-	const m = json as PeopleMeta;
-	if (
-		!m ||
-		!Number.isInteger(m.keys) ||
-		m.keys < 1 ||
-		!(m.cycle_m > 0) ||
-		!Array.isArray(m.variants) ||
-		m.variants.length === 0 ||
-		m.variants.some((v) => typeof v?.name !== 'string')
-	)
-		throw new Error('people_meta.json: needs keys, cycle_m and variants[].name');
-	if (
-		m.poses !== undefined &&
-		(!(Number.isInteger(m.poses?.sit) && Number.isInteger(m.poses?.lean)) ||
-			Math.min(m.poses.sit, m.poses.lean) < m.keys ||
-			m.variants.some(
-				(v) => !(v.sit_seat_h! > 0 && Number.isFinite(v.sit_edge) && Number.isFinite(v.lean_back))
-			))
-	)
-		throw new Error(
-			'people_meta.json: poses need sit/lean targets after the keys and per-variant measures'
-		);
-	const more = m.poses && [m.poses.lean_fwd, m.poses.stand, m.poses.talk];
-	if (
-		more &&
-		more.some((k) => k !== undefined) &&
-		(!more.every((k) => Number.isInteger(k) && k! >= m.keys) ||
-			m.variants.some((v) => !(v.lean_fwd_front! > 0 && v.lean_fwd_top! > 0)))
-	)
-		throw new Error(
-			'people_meta.json: lean_fwd/stand/talk need targets after the keys and per-variant forward lean measures'
-		);
-	return m;
-}
-
-/**
- * The cast from people.glb's scene: mesh PEOPLE_<name> for every meta variant,
- * with the node's world transform (the quantized glb puts its dequantizing
- * scale and offset there). Throws when a variant's mesh, morph targets or the
- * shared material are missing.
- */
-export function castFromScene(root: THREE.Object3D, meta: PeopleMeta): PeopleCast {
-	root.updateMatrixWorld(true);
-	let material: THREE.Material | null = null;
-	const poses = meta.poses;
-	const targets = poses
-		? Math.max(meta.keys, ...Object.values(poses).map((k) => (k ?? 0) + 1))
-		: meta.keys;
-	const members = meta.variants.map((v): CastMember => {
-		const mesh = root.getObjectByName(PEOPLE_MESH_PREFIX + v.name) as THREE.Mesh | undefined;
-		if (!mesh?.isMesh) throw new Error(`people.glb: no mesh ${PEOPLE_MESH_PREFIX}${v.name}`);
-		const found = mesh.geometry.morphAttributes.position?.length ?? 0;
-		if (found !== targets)
-			throw new Error(`people.glb: ${mesh.name} has ${found} morph targets, not ${targets}`);
-		material ??= Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-		return {
-			name: v.name,
-			geometry: mesh.geometry,
-			matrix: mesh.matrixWorld.clone(),
-			cycleM: v.cycle_m ?? meta.cycle_m,
-			uniform: v.kind != null,
-			body: poses
-				? {
-						seatH: v.sit_seat_h!,
-						sitEdge: v.sit_edge!,
-						leanBack: v.lean_back!,
-						...(poses.lean_fwd !== undefined
-							? { fwdFront: v.lean_fwd_front!, fwdTop: v.lean_fwd_top! }
-							: {})
-					}
-				: undefined
-		};
-	});
-	if (!material) throw new Error('people.glb: no material');
-	return { members, material, keys: meta.keys, targets, poses };
-}
-
-/** Pick weights of the cast: civilians 1, uniforms UNIFORM_WEIGHT. */
-export function castWeights(cast: PeopleCast): number[] {
-	return cast.members.map((m) => (m.uniform ? UNIFORM_WEIGHT : 1));
 }
 
 /**
@@ -453,12 +351,16 @@ export function idlerPose(
 /**
  * The scale that sets a forward leaner's forearms on the spot's rail top
  * (clamped to SCALE_RANGE), or null when the spot has no rail top, the body
- * has no forward lean, or the clamped scale misses by more than LEAN_FWD_TOLERANCE.
+ * has no forward lean, or the clamped scale misses by more than `tolerance`.
  */
-export function leanFwdScale(spot: IdleSpot, body: PoseBody): number | null {
+export function leanFwdScale(
+	spot: IdleSpot,
+	body: PoseBody,
+	tolerance = LEAN_FWD_TOLERANCE
+): number | null {
 	if (spot.top == null || !(body.fwdTop! > 0)) return null;
 	const scale = Math.min(SCALE_RANGE[1], Math.max(SCALE_RANGE[0], spot.top / body.fwdTop!));
-	return Math.abs(body.fwdTop! * scale - spot.top) <= LEAN_FWD_TOLERANCE ? scale : null;
+	return Math.abs(body.fwdTop! * scale - spot.top) <= tolerance ? scale : null;
 }
 
 /** Whether a sitter's seat height (scaled) matches the spot's drop within SIT_DROP_TOLERANCE. */
@@ -534,7 +436,7 @@ export function planIdlers(
  * while the cast has any left) with a height scale, spaced round a circle
  * about CONVO_GAP apart (at least CONVO_MIN_R radius, inside the spot's
  * radius) and facing its centre, with a little seeded jitter. Each group gets
- * a looping talk schedule of CONVO_TURNS turns (convoTalkers).
+ * a looping talk schedule of CONVO_TURNS turns (convoShare).
  */
 export function planConvos(spots: TalkSpot[], groups: number, weights?: number[]): Convo[] {
 	const rand = mulberry32(CONVO_SEED);
@@ -582,8 +484,9 @@ export function planConvos(spots: TalkSpot[], groups: number, weights?: number[]
 			if (n > 2 && rand() < CONVO_OVERLAP)
 				talkers.push((talker + 1 + Math.floor(rand() * (n - 1))) % n);
 			const length = CONVO_TURN_S[0] + (CONVO_TURN_S[1] - CONVO_TURN_S[0]) * rand();
-			const beat = CONVO_BEAT_S[0] + (CONVO_BEAT_S[1] - CONVO_BEAT_S[0]) * rand();
-			turns.push({ start, length, beat, talkers });
+			// A draw nobody uses any more: without it every group after this one would move.
+			rand();
+			turns.push({ start, length, talkers });
 			start += length;
 			last = talker;
 		}
@@ -625,25 +528,18 @@ export function pickBotSlots(convos: Convo[], n: number): BotSlot[] {
 }
 
 /**
- * Who in conversation `c` shows the `talk` pose at time `t` (s, looping over
- * the schedule): the turn's talkers gesture in stepped beats (talk, talk,
- * stand, …; a second talker a beat out of step), everyone else stands. At
- * most two at once.
+ * Open conversation `c` out until its member `member`, a minibot, has BOT_ROOM to its nearest neighbour, as far as the
+ * spot allows: everyone steps back from the centre alike.
  */
-export function convoTalkers(c: Convo, t: number): boolean[] {
-	const u = ((t % c.period) + c.period) % c.period;
-	let lo = 0;
-	let hi = c.turns.length - 1;
-	while (lo < hi) {
-		const mid = (lo + hi + 1) >> 1;
-		if (c.turns[mid].start <= u) lo = mid;
-		else hi = mid - 1;
-	}
-	const turn = c.turns[lo];
-	const beat = Math.floor((u - turn.start) / turn.beat);
-	const out = c.members.map(() => false);
-	turn.talkers.forEach((k, i) => (out[k] = (beat + i) % 3 !== 2));
-	return out;
+export function makeRoom({ spot, members }: Convo, member: number): void {
+	const [x, , z] = spot.pos;
+	const bot = members[member].position;
+	const others = members.filter((_, k) => k !== member).map((m) => m.position);
+	const nearest = Math.min(...others.map((p) => Math.hypot(p[0] - bot[0], p[2] - bot[2])));
+	const widest = Math.max(...members.map((m) => Math.hypot(m.position[0] - x, m.position[2] - z)));
+	const wider = Math.max(1, Math.min(BOT_ROOM / nearest, (spot.radius - 0.35) / widest));
+	for (const m of members)
+		m.position = [x + (m.position[0] - x) * wider, m.position[1], z + (m.position[2] - z) * wider];
 }
 
 /** One figure, feet at y = 0, PERSON_HEIGHT tall. */
@@ -671,12 +567,30 @@ const _scale = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _color = new THREE.Color();
 
+/**
+ * How much member `k` of a conversation is the one talking at time `t`, 0 to 1: the talkers of
+ * each turn, fading into the next over `fade` seconds.
+ */
+export function convoShare(c: Convo, k: number, t: number, fade = 0.7): number {
+	const u = THREE.MathUtils.euclideanModulo(t, c.period);
+	let at = c.turns.length - 1;
+	while (at > 0 && c.turns[at].start > u) at--;
+	const has = (n: number): number =>
+		c.turns[(n + c.turns.length) % c.turns.length].talkers.includes(k) ? 1 : 0;
+	return THREE.MathUtils.lerp(
+		has(at - 1),
+		has(at),
+		THREE.MathUtils.smoothstep(u - c.turns[at].start, 0, fade)
+	);
+}
+
 /** Matrix of walker `w` at time `t` (s): on its path, offset to its right, turned to its heading, scaled. */
-function walkerMatrix(paths: Vec3[][], w: Walker, t: number, bob: boolean, out: THREE.Matrix4) {
+function walkerMatrix(paths: Vec3[][], w: Walker, t: number, out: THREE.Matrix4) {
 	const s = w.s0 + w.direction * w.speed * t;
+	if (isIndoors(paths[w.path], w, s)) return out.makeScale(0, 0, 0);
 	const { position, heading } = walkerPose(paths[w.path], s);
 	// Lateral offset to the walker's right, (cos h, 0, −sin h) for heading h.
-	const lift = bob ? STEP_BOB_M * Math.abs(Math.sin((Math.PI * s) / STRIDE_M)) : 0;
+	const lift = STEP_BOB_M * Math.abs(Math.sin((Math.PI * s) / STRIDE_M));
 	_position.set(
 		position[0] + w.offset * Math.cos(heading),
 		position[1] + lift,
@@ -688,8 +602,9 @@ function walkerMatrix(paths: Vec3[][], w: Walker, t: number, bob: boolean, out: 
 }
 
 /** Greybox fallback: all walkers of `paths` as capsules in one InstancedMesh (one draw call); update(t) walks them to time t (s). */
-export function createPeople(paths: Vec3[][], opts: PeopleOptions): People {
-	const walkers = planWalkers(paths, opts);
+export function createPeople(paths: Vec3[][], opts: PeopleOptions): People<THREE.InstancedMesh> {
+	const walkers = [...planWalkers(paths, opts), ...planRouteWalkers(paths.length, opts)];
+	paths = [...paths, ...(opts.routes ?? []).map((r) => r.path)];
 	const material = new THREE.MeshStandardMaterial({ roughness: PERSON_ROUGHNESS });
 	const mesh = new THREE.InstancedMesh(personGeometry(), material, walkers.length);
 	mesh.name = 'People';
@@ -698,7 +613,7 @@ export function createPeople(paths: Vec3[][], opts: PeopleOptions): People {
 	walkers.forEach((w, k) => mesh.setColorAt(k, _color.setHex(w.color)));
 
 	const update = (t: number): void => {
-		walkers.forEach((w, k) => mesh.setMatrixAt(k, walkerMatrix(paths, w, t, true, _matrix)));
+		walkers.forEach((w, k) => mesh.setMatrixAt(k, walkerMatrix(paths, w, t, _matrix)));
 		mesh.instanceMatrix.needsUpdate = true;
 	};
 	update(0);
@@ -708,151 +623,4 @@ export function createPeople(paths: Vec3[][], opts: PeopleOptions): People {
 		mesh.dispose();
 	};
 	return { meshes: [mesh], update, dispose, walkers };
-}
-
-/**
- * The baked characters: walkers get a cast member by weighted seeded pick, and
- * each member with walkers is one InstancedMesh (one draw call) sharing the
- * atlas material. update(t) moves them as createPeople does, without the
- * capsule's step bob (the walk keys bob the hips), and shows each walker's
- * walk key for the distance it has walked. With `opts.idle` and the cast's
- * poses, the idle people (planIdlers) follow the walkers in their variant's
- * mesh: placed once with their pose key at 1, never touched by update(). With
- * `opts.convos` and the cast's stand/talk poses, the conversations
- * (planConvos) come last: placed once, update(t) switching each member's key
- * between stand and talk (convoTalkers) only when it changes.
- */
-export function createCharacterPeople(
-	paths: Vec3[][],
-	opts: PeopleOptions,
-	cast: PeopleCast
-): People {
-	const weights = castWeights(cast);
-	const walkers = planWalkers(paths, { ...opts, variantWeights: weights });
-	const { keys, targets, poses } = cast;
-	const bodies = cast.members.map((m) => m.body);
-	const idlers =
-		poses && opts.idle && opts.idleSpots && bodies.every((b) => b)
-			? planIdlers(opts.idleSpots, opts.idle, bodies as PoseBody[], weights)
-			: [];
-	const convos =
-		poses?.stand !== undefined && poses.talk !== undefined && opts.convos && opts.talkSpots
-			? planConvos(opts.talkSpots, opts.convos, weights)
-			: [];
-	// The minibots' places, then every other conversation member, with its group and index in it.
-	const botSlots = pickBotSlots(convos, opts.botSlots ?? 0);
-	const isBot = (c: number, i: number) => botSlots.some((s) => s.convo === c && s.member === i);
-	const talkers = convos.flatMap((c, n) =>
-		c.members.flatMap((m, i) => (isBot(n, i) ? [] : [{ ...m, convo: c, index: i }]))
-	);
-	const groups = cast.members
-		.map((member, v) => ({
-			member,
-			walkers: walkers.filter((w) => w.variant === v),
-			idlers: idlers.filter((p) => p.variant === v),
-			talkers: talkers.filter((p) => p.variant === v)
-		}))
-		.filter((g) => g.walkers.length + g.idlers.length + g.talkers.length > 0)
-		.map((g) => {
-			const mesh = new THREE.InstancedMesh(
-				g.member.geometry,
-				cast.material,
-				g.walkers.length + g.idlers.length + g.talkers.length
-			);
-			mesh.name = `People_${g.member.name}`;
-			// The figures spread over the whole avenue and move; bounds would need recomputing every frame.
-			mesh.frustumCulled = false;
-			// Key shown per walker and per talker; −1 forces the first write.
-			return {
-				...g,
-				mesh,
-				shown: new Int8Array(g.walkers.length).fill(-1),
-				talking: new Int8Array(g.talkers.length).fill(-1)
-			};
-		});
-
-	const influences = walkInfluences(0, targets);
-	// setMorphAt reads only morphTargetInfluences off the object it's given.
-	const morph = new THREE.Mesh();
-	morph.morphTargetInfluences = influences;
-	const stand = (
-		index: number,
-		position: Vec3,
-		heading: number,
-		scale: number,
-		member: CastMember,
-		mesh: THREE.InstancedMesh
-	) => {
-		_position.set(...position);
-		_quaternion.setFromAxisAngle(_up, heading);
-		_scale.setScalar(scale);
-		mesh.setMatrixAt(
-			index,
-			_matrix.compose(_position, _quaternion, _scale).multiply(member.matrix)
-		);
-	};
-
-	// The idle people, after the walkers, and the conversations after them: placed once; the idle
-	// people posed once too.
-	for (const { member, walkers: ws, idlers: ps, talkers: cs, mesh } of groups) {
-		ps.forEach((p, k) => {
-			const { position, heading } = idlerPose(p.spot, member.body!, p.scale, p.pose === 'lean_fwd');
-			stand(ws.length + k, position, heading, p.scale, member, mesh);
-			walkInfluences(poses![p.pose]!, targets, influences);
-			mesh.setMorphAt(ws.length + k, morph);
-		});
-		cs.forEach((p, k) =>
-			stand(ws.length + ps.length + k, p.position, p.heading, p.scale, member, mesh)
-		);
-	}
-
-	const update = (t: number): void => {
-		const now = convos.map((c) => convoTalkers(c, t));
-		for (const { member, walkers: ws, idlers: ps, talkers: cs, mesh, shown, talking } of groups) {
-			let changed = false;
-			ws.forEach((w, k) => {
-				walkerMatrix(paths, w, t, false, _matrix);
-				mesh.setMatrixAt(k, _matrix.multiply(member.matrix));
-				// Distance walked since s0 (always forward, whichever way the walker goes),
-				// so walkers start at different phases. Stepped: one key at 1, no blending.
-				const key = walkKey(w.s0 + w.speed * t, member.cycleM * w.scale, keys);
-				if (key === shown[k]) return;
-				shown[k] = key;
-				walkInfluences(key, targets, influences);
-				mesh.setMorphAt(k, morph);
-				changed = true;
-			});
-			cs.forEach((p, k) => {
-				const on = now[convos.indexOf(p.convo)][p.index] ? 1 : 0;
-				if (on === talking[k]) return;
-				talking[k] = on;
-				walkInfluences(on ? poses!.talk! : poses!.stand!, targets, influences);
-				mesh.setMorphAt(ws.length + ps.length + k, morph);
-				changed = true;
-			});
-			if (ws.length) mesh.instanceMatrix.needsUpdate = true;
-			if (changed && mesh.morphTexture) mesh.morphTexture.needsUpdate = true;
-		}
-	};
-	update(0);
-	// The first update placed the walkers; flag the idle and conversation matrices placed above too.
-	for (const { mesh } of groups) mesh.instanceMatrix.needsUpdate = true;
-	const dispose = (): void => {
-		for (const { mesh } of groups) mesh.dispose();
-		disposeCast(cast);
-	};
-	return {
-		meshes: groups.map((g) => g.mesh),
-		update,
-		dispose,
-		walkers,
-		slots: botSlots.map((s) => convos[s.convo].members[s.member])
-	};
-}
-
-/** Free the cast's geometries, material and atlas texture. */
-export function disposeCast(cast: PeopleCast): void {
-	for (const { geometry } of cast.members) geometry.dispose();
-	(cast.material as THREE.MeshStandardMaterial).map?.dispose();
-	cast.material.dispose();
 }

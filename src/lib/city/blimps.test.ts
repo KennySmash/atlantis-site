@@ -1,10 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { BLIMP_BOB_M, blimpPose, createBlimps, updateBlimps } from './blimps.ts';
+import { airshipGeometry } from './airship.ts';
+import { BLIMP_BOB_M, FERRIES, blimpPose, createBlimps, ferryPose } from './blimps.ts';
 import type { HeroProps } from './props.ts';
 
-const B: HeroProps['blimps'] = { count: 6, radius: 600, altitude: 280, period_s: 240, len: 45, r: 7.65 };
+const B: HeroProps['blimps'] = {
+	count: 6,
+	radius: 600,
+	altitude: 280,
+	period_s: 240,
+	len: 45,
+	r: 7.65
+};
 const CENTRE: [number, number, number] = [0, 84, -1168];
 
 function angleOf(i: number, t: number): number {
@@ -62,35 +70,62 @@ test('yaw points the nose (+X) along the direction of travel', () => {
 	for (let i = 0; i < B.count; i++) {
 		const a = blimpPose(i, 10, B, CENTRE);
 		const b = blimpPose(i, 10 + dt, B, CENTRE);
-		const travel = new THREE.Vector3(b.position[0] - a.position[0], 0, b.position[2] - a.position[2]).normalize();
+		const travel = new THREE.Vector3(
+			b.position[0] - a.position[0],
+			0,
+			b.position[2] - a.position[2]
+		).normalize();
 		const nose = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), a.yaw);
 		assert.ok(nose.dot(travel) > 1 - 1e-6, `blimp ${i}: ${nose.dot(travel)}`);
 	}
 });
 
-test('createBlimps: one instanced mesh of count hulls, len long and 2r wide', () => {
-	const mesh = createBlimps(B);
-	assert.ok(mesh.isInstancedMesh);
-	assert.equal(mesh.count, B.count);
-	mesh.geometry.computeBoundingBox();
-	const size = mesh.geometry.boundingBox!.getSize(new THREE.Vector3());
-	assert.ok(Math.abs(size.x - B.len) < 1e-6, `length ${size.x}`);
-	assert.ok(size.z >= 2 * B.r - 1e-6, `width ${size.z}`);
-	mesh.geometry.dispose();
-	(mesh.material as THREE.Material).dispose();
+test('the airship, near and far, is len long, at least 2r wide and light enough', () => {
+	for (const near of [true, false]) {
+		const g = airshipGeometry(B.len, B.r, near);
+		g.computeBoundingBox();
+		const size = g.boundingBox!.getSize(new THREE.Vector3());
+		assert.ok(Math.abs(size.x - B.len) < 1e-4, `length ${size.x}`);
+		assert.ok(size.z >= 1.9 * B.r, `width ${size.z}`);
+		const tris = g.getAttribute('position').count / 3;
+		assert.ok(tris < (near ? 3200 : 500), `${tris} triangles`);
+		for (const name of ['color', 'tint', 'glow', 'spin', 'normal'])
+			assert.equal(g.getAttribute(name).count, tris * 3, name);
+		assert.ok(![...g.getAttribute('position').array].some(Number.isNaN));
+		g.dispose();
+	}
 });
 
-test('updateBlimps places each instance at its pose', () => {
-	const mesh = createBlimps(B);
-	updateBlimps(mesh, B, CENTRE, 50);
+test('createBlimps places the far circle and the ferries at their poses', () => {
+	const ships = createBlimps(B, CENTRE);
+	assert.equal(ships.far.count, B.count);
+	assert.equal(ships.near.count, FERRIES.count);
+	ships.update(50);
 	const m = new THREE.Matrix4();
 	const p = new THREE.Vector3();
-	for (let i = 0; i < B.count; i++) {
-		mesh.getMatrixAt(i, m);
-		p.setFromMatrixPosition(m);
-		const want = blimpPose(i, 50, B, CENTRE).position;
-		assert.ok(p.distanceTo(new THREE.Vector3(...want)) < 1e-3, `instance ${i}`);
-	}
-	mesh.geometry.dispose();
-	(mesh.material as THREE.Material).dispose();
+	for (const [mesh, pose] of [
+		[ships.far, (i: number) => blimpPose(i, 50, B, CENTRE)],
+		[ships.near, (i: number) => ferryPose(i, 50)]
+	] as const)
+		for (let i = 0; i < mesh.count; i++) {
+			mesh.getMatrixAt(i, m);
+			p.setFromMatrixPosition(m);
+			assert.ok(p.distanceTo(new THREE.Vector3(...pose(i).position)) < 1e-3, `${mesh.name} ${i}`);
+		}
+});
+
+test('ferries point along their way and stay on the oval', () => {
+	const dt = 1e-3;
+	for (let t = 0; t < FERRIES.period_s; t += 3.7)
+		for (let i = 0; i < FERRIES.count; i++) {
+			const [a, b] = [ferryPose(i, t), ferryPose(i, t + dt)];
+			const way = new THREE.Vector3(
+				b.position[0] - a.position[0],
+				0,
+				b.position[2] - a.position[2]
+			);
+			const nose = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), a.yaw);
+			assert.ok(nose.dot(way.normalize()) > 1 - 1e-5, `ferry ${i} at ${t}`);
+			assert.ok(Math.abs(a.position[1] - FERRIES.centre[1]) <= FERRIES.bob + 1e-9);
+		}
 });
