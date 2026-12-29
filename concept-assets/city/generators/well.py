@@ -32,6 +32,9 @@ BENCH = ((34, 64),)                      # bearings of the benches, both sides: 
 BENCH_R0, BENCH_R1 = 10.66, 11.75
 DRUM = ((LIP_R, COLLAR_H), (4.9, -3.35), (6.7, -4.1), (9.4, -5.7), (11.7, -8.3), (12.8, -11.4), (13.1, SEA_H - 0.3))
 DECK_X, DECK_Y = 11.82, 19.75            # half the deck's size
+DOME_R, DOME_EDGE, DOME_TOP = LIP_R + 0.24, 0.1, 0.52      # the brass dome over the opening: its edge's radius and height, and its middle's
+DOME_RINGS = (2.25, 0.95, 0.42)          # the rings its rods end on
+GAP_W, GAP_FAR = 0.62, 1.8               # its gap on the camera's side: half its width, and how near the axis it comes
 SPECIAL = ("tiles", "water", "falls", "glow")
 SEG = 96
 
@@ -173,23 +176,64 @@ def stones(b):
     return spots
 
 
-def rail(b):
-    """Brass round the opening: thin rods with one wave running through them, under a round handrail."""
+def dome_h(r):
+    """The dome's height over the street, r out from the axis: upright at its edge, knee high in the middle."""
+    return DOME_EDGE + (DOME_TOP - DOME_EDGE) * math.sqrt(max(0.0, 1 - (r / DOME_R) ** 2))
+
+
+def in_gap(x, y):
+    """Whether a point (from the axis; -y is the camera's side) is in the dome's gap: an arch lying on it, its foot on the edge."""
+    straight = GAP_FAR + GAP_W
+    k = max(0.0, straight + y) / GAP_W
+    return y < 0 and (abs(x) / GAP_W) ** 2.6 + k ** 2.6 < 1
+
+
+def dome(b):
+    """A low brass dome over the opening: the thin rods and the wave of a railing, laid over it. The gap towards the camera is
+    the size of a person: the home page dives in there (HomeScene.ts)."""
     b.part("rail")
-    r, h, n = LIP_R + 0.24, 0.9, 128                                    # a rod every 21 cm, closed further by the waves
-    for k in range(n):
-        a = 360 * (k + 8) / n                                          # no post stands on the avenue's axis
-        foot, top = at(r, a, 0.12), at(r, a, h)
-        if k % 16 == 0:
-            b.tube("Brass", [at(r, a, INNER_H - 0.05), top], 0.028, 6, caps=False)
-            b.lathe("Brass", tuple(at(r, a, INNER_H - 0.05)), [(0.09, 0.03), (0.07, 0.1), (0.03, 0.12)], 8)
-        else:
-            b.tube("Brass", [foot, top], 0.007, 3, caps=False)
-    for f, t in ((0, 0.013), (PI, 0.0065)):                             # the avenue's current, and a finer one crossing it
-        pts = [at(r + 0.012 * (1 if f else -1), 360 * k / 192, 0.52 + 0.17 * math.sin(2 * PI * k / 12 + f)) for k in range(193)]
-        b.tube("Brass", pts, t, 3, caps=False)
-    for q, rad, sides, seg in ((h, 0.034, 8, 192), (0.12, 0.016, 4, 96)):
-        spin(b, "Brass", [(r + rad * math.cos(2 * PI * k / sides), q + rad * math.sin(2 * PI * k / sides)) for k in range(sides, -1, -1)][::-1], seg=seg)
+    on = lambda r, a, up=0.0: at(r, a, dome_h(r) + up)
+    free = lambda p: not in_gap(p.x - CENTRE[0], p.y - CENTRE[1])
+
+    def bar(pts, rad, sides=3):
+        """A bar along pts, cut where it meets the gap."""
+        run = []
+        for p, q in zip(pts, pts[1:] + [None]):
+            if free(p): run.append(p)
+            if q is not None and free(p) != free(q):
+                u, v = (p, q) if free(p) else (q, p)                    # u outside the gap, v in it
+                for _ in range(12):
+                    m = (u + v) / 2
+                    u, v = (m, v) if free(m) else (u, m)
+                run.append(u)
+            if len(run) > 1 and (q is None or free(p) and not free(q)): b.tube("Brass", run, rad, sides, caps=False)
+            if q is None or not free(q): run = []
+
+    for k in range(80):                                                 # fewer of them further in, so the mesh stays open
+        a = 360 * (k + 0.5) / 80                                        # none on the avenue's axis
+        rib = k % 5 == 2
+        r1 = DOME_RINGS[2] if rib else DOME_RINGS[1] if k % 5 in (0, 4) else DOME_RINGS[0]
+        n = 9 if rib else 6
+        bar([on(DOME_R + (r1 - DOME_R) * (j / n) ** 1.7, a) for j in range(n + 1)], 0.014 if rib else 0.007, 4 if rib else 3)
+        if rib:
+            b.tube("Brass", [at(DOME_R, a, INNER_H - 0.05), at(DOME_R, a, DOME_EDGE)], 0.028, 6, caps=False)
+            b.lathe("Brass", tuple(at(DOME_R, a, INNER_H - 0.05)), [(0.09, 0.03), (0.07, 0.1), (0.03, 0.12)], 8)
+    for r, rad in zip(DOME_RINGS, (0.009, 0.009, 0.02)): bar([on(r, 360 * k / 64) for k in range(65)], rad)
+    for mid, amp, waves, rads in ((3.36, 0.46, 12, (0.02, 0.01)), (1.5, 0.3, 8, (0.014,))):       # the avenue's current, and a finer one crossing it
+        for f, rad in zip((0, PI), rads):
+            n = waves * 18
+            bar([on(mid + amp * math.sin(2 * PI * k / 18 + f), 360 * k / n, 0.012) for k in range(n + 1)], rad)
+    spin(b, "Brass", [(DOME_R + 0.034 * math.cos(2 * PI * k / 6), DOME_EDGE + 0.034 * math.sin(2 * PI * k / 6)) for k in range(7)], seg=88)
+    # the arch round the gap, as thick as the edge it stands on
+    arch = []
+    for k in range(29):
+        t = PI * k / 28
+        x, y = GAP_W * abs(math.cos(t)) ** (2 / 2.6) * (1 if t < PI / 2 else -1), -(GAP_FAR + GAP_W) + GAP_W * math.sin(t) ** (2 / 2.6)
+        arch.append((x, y))
+    foot = math.sqrt(DOME_R ** 2 - GAP_W ** 2)
+    side = [lerp(foot, GAP_FAR + GAP_W, (k / 6) ** 1.6) for k in range(6)]
+    arch = [(GAP_W, -y) for y in side] + arch + [(-GAP_W, -y) for y in reversed(side)]
+    b.tube("Brass", [Vector((CENTRE[0] + x, CENTRE[1] + y, DECK + dome_h(math.hypot(x, y)))) for x, y in arch], 0.03, 6, caps=False)
 
 
 def blades(b, p, n, h, spread, m=("LeafA", "LeafB"), width=0.05, bend=0.35):
@@ -404,7 +448,7 @@ def tide_garden(b):
     shaft(b)
     pools(b)
     garden(b, stones(b))
-    rail(b)
+    dome(b)
     benches(b)
     light(b)
     falls(b)

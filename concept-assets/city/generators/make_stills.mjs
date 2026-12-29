@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 const [site = "http://localhost:5190", browser = "brave-browser"] = process.argv.slice(2);
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "../../../static/city");
 const SIZES = { "": [1920, 1080], "-tall": [886, 1920] };
-const SHOTS = [["day", "day", 0], ["night", "night", 0], ["avenue", "night", 1]];      // name, mode, scroll
+const SHOTS = [["day", "day", 0], ["night", "night", 0], ["avenue", "night", 1 / 6]];      // name, mode, how far through the ride (CITY_PROGRESS in HomeScene.ts)
 const QUALITY = "78";
 
 const dir = mkdtempSync(join(tmpdir(), "stills-"));
@@ -49,7 +49,7 @@ try {
       throw new Error('the city did not load') })()`);
     await run(`document.head.insertAdjacentHTML('beforeend', '<style>.main-menu, .cue, .page-loader, .still, .below { display: none !important } </style>')`);
     for (const [name, mode, scroll] of SHOTS) {
-      await run(`(async () => { const s = __cityHero; s.setMode('${mode}'); s.setScroll(${scroll}); await new Promise(r => setTimeout(r, 3500)); })()`);
+      await run(`(async () => { const s = __home; s.setMode('${mode}'); s.setProgress(${scroll}, 0, true); await new Promise(r => setTimeout(r, 3500)); })()`);
       const png = join(dir, "shot.png");
       writeFileSync(png, Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
       const to = join(OUT, `still-${name}${suffix}.webp`);
