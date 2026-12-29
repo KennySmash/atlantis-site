@@ -19,7 +19,7 @@ const QUALITY = "78";
 
 const dir = mkdtempSync(join(tmpdir(), "stills-"));
 const child = spawn(browser, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "--hide-scrollbars",
-  "--force-device-scale-factor=1", "--enable-gpu", "--ignore-gpu-blocklist", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  "--force-device-scale-factor=1", "--enable-gpu", "--ignore-gpu-blocklist", "about:blank"], { stdio: ["ignore", "ignore", "pipe"], detached: true });
 try {
   const port = await new Promise((done, fail) => {
     const late = setTimeout(() => fail(new Error("the browser did not start")), 20000);
@@ -60,9 +60,12 @@ try {
   ws.close();
 } finally {
   const ended = new Promise((r) => child.once("exit", r));
-  child.kill();
-  const stuck = setTimeout(() => child.kill("SIGKILL"), 5000);      // it has hung on closing before
+  // The command may be a launcher script: stop its whole group, or the browser itself lives on and keeps this waiting.
+  const stop = (signal) => { try { process.kill(-child.pid, signal); } catch { /* already gone */ } };
+  stop("SIGTERM");
+  const stuck = setTimeout(() => stop("SIGKILL"), 5000);
   await ended;
   clearTimeout(stuck);
+  stop("SIGKILL");
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

@@ -875,8 +875,8 @@ the clock goes back the drones start afresh from their seeds, so the same steps 
 
 ## The tide garden (v11)
 
-The plaza round the well, `WELL_garden`: brim-full pools level with the street, stepping stones on both sides, mangroves,
-reeds and benches round an opening whose tiled shaft runs down to the sea.
+The plaza round the well, `WELL_garden`: brim-full pools level with the street, stepping stones on both sides, planted
+islands, reeds and benches round an opening whose tiled shaft runs down to the sea.
 
 - **`well.py`** models it (`front_buildings.py -- WELL_garden` writes the file). Its sizes in capitals are repeated in
   `src/lib/city/tideGarden.ts`; `tideGarden.test.ts` fails if they part.

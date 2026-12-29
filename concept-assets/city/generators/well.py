@@ -1,7 +1,7 @@
 """The tide garden: the plaza round the well at the seaward end of the avenue, modelled with building_kit.
 
 World coordinates, like avenue.py; front_buildings.py writes the file and oneoff/link_well.py puts it in the scene. Rain from the
-avenue gathers in two brim-full pools level with the street, reeds and mangroves clean it, and it runs over the lip and down the
+avenue gathers in two brim-full pools level with the street, reeds and planted islands clean it, and it runs over the lip and down the
 tiled shaft, home to the sea the city floats on. The middle stays open: the camera starts there, looking down at the lettering.
 
 People cross on stepping stones on both sides, sit on the pools' edges and the benches, and walk round it with 3 m to spare.
@@ -14,7 +14,6 @@ import math
 
 from mathutils import Vector
 
-import vegetation
 from building_kit import lerp, Z
 
 PI = math.pi
@@ -193,40 +192,6 @@ def rail(b):
         spin(b, "Brass", [(r + rad * math.cos(2 * PI * k / sides), q + rad * math.sin(2 * PI * k / sides)) for k in range(sides, -1, -1)][::-1], seg=seg)
 
 
-def plant(b, p, made, s=1.0, turn=0.0, mats=("TimberDk", "LeafC", "BlossomP")):
-    """Set a vegetation.Plant down at p."""
-    c, n = math.cos(turn) * s, math.sin(turn) * s
-    for part, m in zip(("trunk", "leaf", "extra"), mats):
-        v, f = made.parts[part]
-        q = [Vector((p.x + x.x * c - x.y * n, p.y + x.x * n + x.y * c, p.z + x.z * s)) for x in v]
-        mid = sum(q, Vector()) / max(len(q), 1)
-        for k, i in enumerate(f):
-            pts = [q[j] for j in i]
-            leaf = m if part != "leaf" else ("LeafC", "LeafC", "LeafA", "LeafC", "LeafB")[(i[0] // 4) % 5]
-            nrm = (pts[1] - pts[0]).cross(pts[2] - pts[0])
-            b.poly(leaf, pts, nrm if nrm.length > 1e-9 else sum(pts, Vector()) / len(pts) - mid)
-
-
-def mangrove(seed):
-    """A small old mangrove: stilt roots in the water, a leaning forked trunk, a flat, layered crown."""
-    p = vegetation.Plant(seed)
-    r = p.r
-    knee = Vector((0.05, 0.0, 0.95))
-    for k in range(8):
-        a = 2 * PI * k / 8 + r.uniform(-0.2, 0.2)
-        d, far = Vector((math.cos(a), math.sin(a), 0)), r.uniform(0.5, 0.78)
-        up = knee + Z * r.uniform(-0.25, 0.15)
-        p.limb([d * far - Z * 0.4, d * far * 0.94 + Z * 0.12, d * far * 0.55 + Z * (up.z * 0.72), up + d * 0.03], 0.034, 0.055, 5)
-    p.limb([knee - Z * 0.2, knee + Vector((0.08, 0.05, 0.45)), knee + Vector((-0.04, 0.08, 1.0)), knee + Vector((0.05, 0.02, 1.4))], 0.13, 0.085, 7)
-    lobes = []
-    for k, (a, d, z, s) in enumerate(((0.2, 0.95, 2.5, 0.56), (1.5, 0.85, 2.75, 0.5), (2.8, 1.05, 2.45, 0.58), (4.0, 0.8, 2.85, 0.5), (5.2, 0.98, 2.6, 0.54), (0.9, 0.35, 3.15, 0.56), (3.6, 0.3, 3.05, 0.52))):
-        c = Vector((math.cos(a) * d, math.sin(a) * d, z))
-        lobes.append((c, s, 0.58))
-        p.limb([knee + Vector((0.0, 0.05, 0.9)), Vector((c.x * 0.5, c.y * 0.5, lerp(2.0, z, 0.45))), c - Z * 0.1], 0.06, 0.022, 4)
-    p.crown("leaf", lobes, 260, 0.2, upright=0.35)
-    return p
-
-
 def blades(b, p, n, h, spread, m=("LeafA", "LeafB"), width=0.05, bend=0.35):
     """A tuft of long leaves that arch over: iris, sedge, reed."""
     r = b.rnd
@@ -269,7 +234,7 @@ def shrub(b, p, s, bloom=None, leaves=26):
             flower(b, p + Vector((math.cos(a) * s * k2, math.sin(a) * s * k2, s * (1.12 - 0.55 * k2 * k2))), bloom, s * r.uniform(0.3, 0.4))
 
 
-def island(b, brg, w, big=False):
+def island(b, brg, w):
     """A mound of soil inside a ring of rounded stones, planted to the edge."""
     r = b.rnd
     c = at(6.62, brg)
@@ -282,9 +247,8 @@ def island(b, brg, w, big=False):
     b.poly("Turf", [edge(k, 14, 0.55, 0.16) for k in range(14)], Z)
     n = max(9, int(w * 13))
     for k in range(n): b.blob(("StoneLt", "Stone", "StoneDk")[r.randrange(3)], edge(k + r.uniform(-0.2, 0.2), n, 1.03, -0.06), r.uniform(0.13, 0.19), squash=0.75, jit=0.16)
-    if big:
-        plant(b, c + Z * 0.05, mangrove(int(abs(brg)) + (brg > 0)), 1.0, r.uniform(0, 6))
-        for k, (x, y, z) in enumerate(((0.75, -0.35, 2.3), (-0.7, -0.45, 2.2), (0.1, 0.8, 2.35), (0.15, -0.95, 2.45))): b.lantern(c + Vector((x, y, z + 0.1)), 0.42, cap="Brass")
+    if w > 0.9:                                                         # low, so the houses behind stay in view
+        for t in (-0.42, 0.4): shrub(b, c + u * t * w + Z * 0.08, 0.34, ("BlossomP", "BlossomW")[t > 0])
     for k in range(int(w * 7)):                                         # low cover, then tall leaves, then bloom above them
         t = r.uniform(-0.85, 0.85)
         b.blob(b.leaves(), c + u * t * w + v * r.uniform(-0.3, 0.3) + Z * 0.14, r.uniform(0.13, 0.21), squash=0.7, jit=0.3)
@@ -298,14 +262,14 @@ def island(b, brg, w, big=False):
             flower(b, top, m, r.uniform(0.1, 0.14))
 
 
-ISLANDS = ((78, 0.95, True), (52, 0.62, False), (112, 0.7, False), (-74, 1.0, True), (-108, 0.85, False))
+ISLANDS = ((78, 0.95), (52, 0.62), (112, 0.7), (-74, 1.0), (-108, 0.85))      # bearing, half width
 
 LAMPS = ((24, 6.75), (33, 6.35), (90, 6.3), (143, 6.45), (152, 6.85), (-20, 6.4), (-32, 6.8), (-62, 6.35), (-118, 6.35), (-146, 6.8), (-153, 6.4))     # bearing, metres out
 
 
 def garden(b, clear):
     r = b.rnd
-    for brg, w, big in ISLANDS: island(b, brg, w, big)
+    for brg, w in ISLANDS: island(b, brg, w)
     b.part("reeds")
     for s in (1, -1):
         for a0, a1, n in ((59, 66, 6), (90, 104, 11), (120, 136, 10)) if s > 0 else ((44, 60, 11), (88, 96, 6)):
@@ -340,7 +304,7 @@ def garden(b, clear):
         if any((p.x - x) ** 2 + (p.y - y) ** 2 < (0.95 + size) ** 2 for x, y in clear): continue
         if any((p - q).length < size + t + 0.02 for q, t in spots) or any((p - at(o, g)).length < size + 0.45 for g, o in LAMPS): continue
         brg = (a + 180) % 360 - 180
-        if outer and any(abs(brg - i) < math.degrees(w / 6.6) + 2 for i, w, _ in ISLANDS): continue
+        if outer and any(abs(brg - i) < math.degrees(w / 6.6) + 2 for i, w in ISLANDS): continue
         spots.append((p, size))
         h = (OUTER_H if outer else INNER_H) + 0.012
         a0 = r.uniform(0, 6)
